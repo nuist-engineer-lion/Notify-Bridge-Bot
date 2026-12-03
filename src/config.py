@@ -147,6 +147,7 @@ CLOSING_MESSAGE = ""
 WELCOME_MESSAGE = ""
 DEBOUNCE_SECONDS: dict[str, int | float] = {}
 PROCESSED_FRIEND_REQUESTS_EXPIRE = 0
+FRIEND_REQUEST_DEDUP_SECONDS = 3600
 FRIEND_NOTIFICATION_ENABLED = True
 FRIEND_WELCOME_DELAY = 3
 FRIEND_WELCOME_RETRIES = 3
@@ -209,6 +210,12 @@ def _apply_config(new_config: dict[str, Any], *, initial: bool) -> list[str]:
     friend_notification_enabled = applied_config.get("friend_notification_enabled", True)
     if not isinstance(friend_notification_enabled, bool):
         raise ValueError("friend_notification_enabled 必须为布尔值 true 或 false")
+    friend_request_dedup_seconds = applied_config.get("friend_request_dedup_seconds", 3600)
+    if (
+        type(friend_request_dedup_seconds) not in (int, float)
+        or not math.isfinite(friend_request_dedup_seconds) or friend_request_dedup_seconds <= 0
+    ):
+        raise ValueError("friend_request_dedup_seconds 必须为大于 0 的有限秒数")
     morning_report_chart_enabled = applied_config.get("morning_report_chart_enabled", False)
     if not isinstance(morning_report_chart_enabled, bool):
         raise ValueError("morning_report_chart_enabled 必须为布尔值 true 或 false")
@@ -308,6 +315,7 @@ def _apply_config(new_config: dict[str, Any], *, initial: bool) -> list[str]:
         "BYE_CONFIRM_TIMEOUT_SECONDS": bye_confirm_timeout,
         "BYE_CONFIRM_EMOJI_POOL": bye_confirm_pool,
         "PROCESSED_FRIEND_REQUESTS_EXPIRE": applied_config["processed_friend_requests_expire"],
+        "FRIEND_REQUEST_DEDUP_SECONDS": friend_request_dedup_seconds,
         "FRIEND_NOTIFICATION_ENABLED": friend_notification_enabled,
         "FRIEND_WELCOME_DELAY": applied_config.get("friend_welcome_delay", 3),
         "FRIEND_WELCOME_RETRIES": applied_config.get("friend_welcome_retries", 3),
@@ -402,6 +410,9 @@ STARTED_AT = time.time()
 
 # 好友申请去重缓存（flag -> 处理时间戳）
 processed_friend_requests: dict[str, float] = {}
+
+# 按 QQ 号去重，兼容同一好友申请以不同 flag 重复上报。
+processed_friend_users: dict[int, float] = {}
 
 # 记录用户通过好友申请的时间戳（用于忽略刚通过申请后的第一条消息）
 friend_approve_time: dict[int, float] = {}

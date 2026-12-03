@@ -273,7 +273,8 @@ bot 启动后会在同一进程读取终端 stdin。控制台内 `quit` / `exit`
 | `milestones` | 超时催办节点，单位为分钟 |
 | `monitored_forward_limit` | 同时保留多少条可引用的机器人消息映射 |
 | `debounce_seconds` | 各群命令的防抖窗口 |
-| `processed_friend_requests_expire` | 好友申请去重窗口；也用于刚通过好友时的消息忽略窗口 |
+| `processed_friend_requests_expire` | 刚通过好友后的私聊消息忽略窗口，单位秒，保留旧配置名 |
+| `friend_request_dedup_seconds` | 好友申请去重窗口，默认 `3600` 秒；同时按申请 flag 和 QQ 号去重，与私聊忽略窗口独立，支持热重载；缓存保存在内存中，重启后清空 |
 | `friend_notification_enabled` | 是否发送晨报，默认 `true`，支持 `.reload` 热重载 |
 | `morning_report_group_ids` | 晨报推送目标群列表，默认仅 `internal_group_id`，支持热重载 |
 | `morning_report_chart_enabled` | 启动通知和定时晨报是否优先使用图片格式，默认 `false`（文字格式），支持热重载 |

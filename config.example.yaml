@@ -60,8 +60,11 @@ debounce_seconds:
   close: 5
   list: 5
 
-# 好友申请去重缓存时间（秒）
+# 刚通过好友申请后忽略私聊消息的时间（秒，保留旧配置名）
 processed_friend_requests_expire: 5
+
+# 好友申请去重时间（秒，默认 3600），同时按申请 flag 和 QQ 号去重
+friend_request_dedup_seconds: 3600
 
 # 是否发送晨报（默认 true，支持热重载）
 friend_notification_enabled: true

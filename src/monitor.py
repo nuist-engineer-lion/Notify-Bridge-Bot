@@ -7,11 +7,8 @@ from nonebot.adapters.onebot.v11 import MessageSegment
 
 from . import config as cfg
 from .log_setup import get_logger
-from .config import (
-    unreplied_customers,
-    processed_friend_requests,
-    friend_approve_time,
-)
+from .config import unreplied_customers
+from .new_user import prune_friend_request_cache
 from .models import CustomerData
 from .message_sender import send_reminder_with_at, pop_tracked_forward, prune_expired_command_times
 from .state import save_state
@@ -290,15 +287,7 @@ async def monitor_loop():
                 log.exception("会话周期过期清理失败")
             last_archive_cleanup = now
 
-        # 清理过期好友申请缓存（经 cfg 读取，保证热重载后生效）
-        expired_flags = [flag for flag, ts in processed_friend_requests.items() if now - ts > cfg.PROCESSED_FRIEND_REQUESTS_EXPIRE]
-        for flag in expired_flags:
-            del processed_friend_requests[flag]
-
-        # 清理过期的好友通过时间记录
-        expired_approves = [uid for uid, ts in friend_approve_time.items() if now - ts > cfg.PROCESSED_FRIEND_REQUESTS_EXPIRE]
-        for uid in expired_approves:
-            del friend_approve_time[uid]
+        prune_friend_request_cache(now)
 
         def handle_notification(notify_type: str, customers: list[tuple[int, CustomerData]], milestone: int | None = None) -> None:
             if mute.should_defer_notification():
