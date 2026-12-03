@@ -123,7 +123,7 @@ def main() -> int:
 
     print(f"导入完成: 新增会话 {imported_sessions} 个（已存在跳过 {existing_sessions} 个），"
           f"写入消息 {imported_msgs} 条（去重跳过 {dedup_msgs} 条）")
-    print(f"会话库: {storage.get_db_path()}")
+    print(f"会话库: {storage.get_storage_location()}")
     return 0
 
 

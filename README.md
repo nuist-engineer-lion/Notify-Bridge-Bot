@@ -23,6 +23,7 @@
 - 支持内部群戳一戳查看运行状态面板
 - 支持状态持久化：程序重启后自动恢复待回复客户、监听消息和夜间延后通知
 - 支持会话归档：对话周期内事件实时写入本地 SQLite 会话库，会话关闭后再按时间段拉取历史对账补漏，双保险保证记录完整
+- 可选使用 Cloudflare D1 存储会话、事件和人数记录，提供从已有 SQLite 数据库迁移的工具
 - 支持统计已完结会话的最短、最长、平均和中位回复耗时
 - 支持临时静音开关：群内 `.mute`（无参数不限时）/ `.unmute`，或本地 Shell 控制台开启；静音期间提醒暂存，解除后汇总发出
 - 支持本地终端 Shell 控制台
@@ -251,6 +252,96 @@ bot 启动后会在同一进程读取终端 stdin。控制台内 `quit` / `exit`
 客服群 `.reboot` 或控制台 `reboot` 会先发送回执，再执行上述关停流程，最后以原解释器及启动参数重新启动机器人进程（读取最新代码和配置）。配置更新执行期间或机器人已在停止时拒绝重启。可使用 `.reboot slient`（控制台 `reboot slient`）跳过本次重启后的人数报表，重启前仍会发送回执。
 重启只负责保存状态和重新启动进程，不拉取代码或同步依赖；远程更新和依赖同步由 `.reload remote` 负责。使用 `uv` 启动时，重启会沿用当前 uv 虚拟环境的 Python。
 
+## Cloudflare D1 存储
+
+默认仍使用本地 `archives/archive.db`，设置 `storage.backend: d1` 后，会话、会话事件、
+好友/群人数和晨报送达记录都直接读写 Cloudflare D1。服务器通过官方 HTTPS REST API
+连接 D1，不需要部署 Worker；异步接口在线程中执行网络请求，不阻塞机器人事件循环。
+
+### 创建数据库与配置
+
+1. 在 Cloudflare 控制台创建专用 D1 数据库，记下账号的 Account ID 和数据库的 UUID。
+2. 创建具有该账号 **D1 Edit** 权限的 API Token。该权限作用于账号的 D1 资源，
+   不是 R2 的 S3 凭据；妥善保管，勿用于其他脚本或写入日志。
+3. 在机器人 `config.yaml` 中配置以下内容，或者使用对应的环境变量提供凭据：
+
+```yaml
+storage:
+  backend: d1
+  d1:
+    account_id: "你的32位Account ID"       # 或 CLOUDFLARE_ACCOUNT_ID
+    database_id: "你的D1数据库UUID"        # 或 CLOUDFLARE_D1_DATABASE_ID
+    api_token: "你的Cloudflare API Token"  # 或 CLOUDFLARE_API_TOKEN
+    timeout_seconds: 35
+```
+
+配置中的非空值优先于环境变量。真实配置继续使用本项目 SOPS 加密流程，勿提交明文 token。
+`storage` 整项属于重启生效配置：`.reload` 会提示需要重启并继续沿用旧后端，避免运行中途
+切换数据库。启动时会自动创建表和索引，兼容旧版群人数表缺少名单及增减列的情况。
+
+新实例可直接启动。已有实例必须先迁移数据库，再切换配置并重启；否则新的 D1 数据库没有
+历史记录，本地状态中的 `session_id` 也无法对应。保持单个机器人进程连接这份业务数据库。
+
+### 从已有 SQLite 迁移
+
+先正常停止机器人，另存 `archive.db`、可能存在的 WAL/SHM 以及当前状态文件。迁移工具读取
+SQLite 一致性快照（包括 WAL 中已提交的数据），保留原会话/事件主键、人数名单和晨报状态。
+**快照之后的新写入不会自动同步，因此源机器人必须保持停止，直到迁移和切换完成。**
+
+准备一个仅供迁移使用的私有 YAML，例如 `/etc/notifybot/d1-migration.yaml`（权限 600），
+只需要包含上面的 `storage` 配置。也可写成 `storage: {backend: d1}` 并提供三个环境变量。
+工具不导入机器人配置，也不会连接 OneBot。
+
+```bash
+cd /home/botfather/Notify-Bridge-Bot
+# 只读预检；不创建 D1 表，不写业务数据。
+uv run python scripts/migrate_d1.py --source archives/archive.db \
+  --config /etc/notifybot/d1-migration.yaml --dry-run
+
+# 分批导入，逐表核对全部字段，生成行数和 SHA256 校验报告。
+uv run python scripts/migrate_d1.py --source archives/archive.db \
+  --config /etc/notifybot/d1-migration.yaml --report archives/d1-migration-report.json
+```
+
+请使用专用空 D1 数据库。工具在业务写入前预检所有目标表：目标存在额外记录或同主键内容不同
+就拒绝迁移，不覆盖数据。每个导入批次原子提交，中断后可对同一份静止源数据重新执行；已经
+导入且内容完全相同的行会跳过，后续批次继续。报告路径必须尚不存在，重跑时使用新路径。
+全库导入不是一个事务；失败后不要启动机器人，修复问题并重跑，直到全部校验通过。
+
+校验完成后，将运行配置切换为 `storage.backend: d1`，保留原状态文件并启动机器人，
+核对启动日志中的 `会话库已就绪: d1:...`，再用 `.watch friends` / `.watch groups` 检查历史。
+原 SQLite 文件保留为迁移前副本，切换后的新增数据只写 D1。
+
+### 运行与恢复注意事项
+
+- 多条关联写入使用 D1 原子批次；群人数基准及差集在 SQL 内计算，避免远程多次调用之间的
+  竞争。消息仍按 `message_id` 唯一索引去重。不会把 `BEGIN` / `COMMIT` 发送给 D1。
+- 网络中断时不会自动回退本地数据库，也不会自动重放状态未知的写请求。已有的消息事件
+  写入失败兜底文件 `archives/failed_events.jsonl` 继续生效，可用于人工核对补录。
+  D1 请求会增加延迟；服务故障时，原有业务流程的异常处理仍会触发。
+- D1 REST 使用 JSON，直接数值参数仅支持安全整数范围（绝对值不超过 `2^53-1`）；
+  超范围绑定和迁移会明确拒绝，不静默舍入。每条 SQL 最多 100 个绑定参数、100 KB SQL，
+  数据行/字符串和请求耗时也受 [D1 限制](https://developers.cloudflare.com/d1/platform/limits/)。
+- `state_file`、JSONL 兜底、通知回执队列及配置仍在本机。**D1 仅替换原 `archive.db` 的存储**，
+  服务器整体恢复仍需备份这些本地文件。
+- D1 提供 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)：
+  当前免费方案为 7 天，付费方案为 30 天。恢复前停机器人，选定恢复时间并核对业务数据；
+  数据库回到过去后，当前本地状态可能引用未来的会话 ID，必须同时核对状态文件。
+- 如需定期导出，可使用 Wrangler 的 `d1 export ... --remote --output ...`。
+  D1 已投入使用后，不要直接切回旧 `archive.db`；先停机导出最新 D1 并核对，避免丢掉切换后的数据。
+- `scripts/import_jsonl.py` 默认使用配置的后端；显式传 `--db PATH` 则操作指定的本地 SQLite。
+
+### 验证
+
+```bash
+uv run --frozen python -m unittest discover -s tests -p 'test_d1_storage.py' -v
+```
+
+测试使用独立临时库和公开配置，同时覆盖本地 SQLite 与 D1 REST 协议模拟，检查消息去重、
+事务回滚、群成员差集、并发重复采样、人数及送达状态、错误脱敏、配置重启生效和迁移校验。
+模拟服务实际执行 SQL，但不能替代真实 D1 兼容性、账号权限、限额和网络连通性验证。
+接入实际凭据后，应先在测试 D1 中执行迁移与查询，再切换生产配置。
+
 ## 配置说明
 
 项目运行时读取根目录下的明文 `config.yaml`。
@@ -288,6 +379,7 @@ bot 启动后会在同一进程读取终端 stdin。控制台内 `quit` / `exit`
 | `max_listen_age` | 机器人消息保持可操作状态的最长时间 |
 | `night_mode` | 夜间免打扰起止时间与汇总时间 |
 | `archive_dir` | 会话归档目录（含 SQLite 会话库 `archive.db`） |
+| `storage` | 数据库存储，默认 `backend: sqlite`，可选 `d1`；整项修改需重启，详见 D1 存储章节 |
 | `archive_retention_days` | 会话库保留天数，`0` 表示永久保留 |
 | `state_file` | 运行状态持久化文件 |
 | `recent_message_max_age` | 构造提醒合并转发时回看的消息时间窗口 |

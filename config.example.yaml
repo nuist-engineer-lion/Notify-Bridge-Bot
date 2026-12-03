@@ -160,6 +160,17 @@ recall_window_seconds: 119
 # 会话库保留期（天），0 = 永久保留；超期会话及其事件由巡检任务定期清理
 archive_retention_days: 0
 
+# 数据库存储后端：sqlite（默认，本地 archives/archive.db）或 d1（Cloudflare 托管）。
+# 整个 storage 配置修改后需重启；切换前先迁移数据，详见 README。
+storage:
+  backend: sqlite
+  # backend: d1 时填写，也可使用下面三个环境变量。
+  # d1:
+  #   account_id: ""   # CLOUDFLARE_ACCOUNT_ID
+  #   database_id: ""  # CLOUDFLARE_D1_DATABASE_ID，D1 UUID
+  #   api_token: ""    # CLOUDFLARE_API_TOKEN，账号级 D1 Edit 权限
+  #   timeout_seconds: 35
+
 # AI 回复建议：提醒合并转发的第一层附上根据客户最近对话生成的建议答复
 # 使用 OpenAI 兼容接口（DeepSeek / 通义 / GLM / one-api 等均可）
 # 注意：客户对话内容会发送给所配置的 LLM 服务；api_key 属敏感信息，真实配置请走加密流程

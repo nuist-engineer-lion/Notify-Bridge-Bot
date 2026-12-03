@@ -16,6 +16,7 @@ from nonebot.adapters.onebot.v11 import MessageSegment
 
 from .models import CustomerData, ForwardMonitorData, DelayedNotification, RecallableSendData
 from .onebot import OneBotClient
+from .database import normalize_storage_config
 
 from .log_setup import configure_logging, get_logger, project_logger
 
@@ -25,7 +26,7 @@ configure_logging()
 # ================= 加载配置 =================
 CONFIG_PATH = "config.yaml"
 RELOAD_STATUS_PATH = "archives/reload-status.json"
-RESTART_REQUIRED_KEYS = {"ws_url", "ws_token", "ws_receive_timeout", "archive_dir", "state_file"}
+RESTART_REQUIRED_KEYS = {"ws_url", "ws_token", "ws_receive_timeout", "archive_dir", "state_file", "storage"}
 GIT_LOG_LIMIT = 8
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -191,6 +192,7 @@ STATE_FILE = "state.json"
 RECENT_MESSAGE_MAX_AGE = 86400  # 默认1天
 # 会话库保留期（天），0 = 永久保留；超期会话及其事件由巡检任务定期清理
 ARCHIVE_RETENTION_DAYS = 0
+STORAGE: dict[str, Any] = {"backend": "sqlite"}
 
 
 def _parse_group_ids(value: Any, key: str) -> tuple[int, ...]:
@@ -282,6 +284,7 @@ def _apply_config(new_config: dict[str, Any], *, initial: bool) -> list[str]:
                 restart_only_changes.append(key)
                 applied_config[key] = config.get(key)
 
+    storage_config = normalize_storage_config(applied_config.get("storage"))
     emoji_mapping = dict(applied_config.get("emoji_mapping", DEFAULT_EMOJI_MAPPING))
     # 未显式配置撤回表情时回退到默认值，保证旧配置也能使用新功能
     emoji_mapping.setdefault("recall", DEFAULT_EMOJI_MAPPING["recall"])
@@ -341,6 +344,7 @@ def _apply_config(new_config: dict[str, Any], *, initial: bool) -> list[str]:
         "STATE_FILE": applied_config.get("state_file", "state.json"),
         "RECENT_MESSAGE_MAX_AGE": applied_config.get("recent_message_max_age", 86400),
         "ARCHIVE_RETENTION_DAYS": int(applied_config.get("archive_retention_days", 0)),
+        "STORAGE": storage_config,
     }
     next_maxlen = snapshot["REPLY_DURATION_MAXLEN"]
     if initial:
