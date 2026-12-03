@@ -17,7 +17,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from src.database import D1Database, D1Error, SQLiteDatabase, normalize_storage_config
-from src.mirror import BothDatabase, TABLES
+from src.mirror import BothDatabase, TABLES, KEYS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,7 +64,9 @@ class D1Simulator:
                     before = conn.total_changes
                     cursor = conn.execute(sql, params)
                     columns = [col[0] for col in cursor.description] if cursor.description else []
-                    rows = cursor.fetchall() if columns else []
+                    # Cloudflare 的 JSON number 会将 100.0 返回为 100；不要依赖 Python repr。
+                    rows = [[int(value) if isinstance(value, float) and value.is_integer() else value
+                             for value in row] for row in cursor.fetchall()] if columns else []
                     results.append({"success": True, "results": {"columns": columns, "rows": rows},
                                     "meta": {"changes": conn.total_changes - before,
                                              "last_row_id": cursor.lastrowid}})
@@ -210,8 +212,8 @@ class BothContract(SQLiteContract):
         for table, columns in TABLES.items():
             names = ",".join(f'"{column}"' for column in columns)
             sql = f'SELECT {names} FROM "{table}"'
-            self.assertEqual(sorted(map(repr, local.execute(sql).fetchall())),
-                             sorted(map(repr, remote.execute(sql).fetchall())), table)
+            self.assertEqual(migration.index_rows(local.execute(sql).fetchall(), KEYS[table]),
+                             migration.index_rows(remote.execute(sql).fetchall(), KEYS[table]), table)
 
     def test_explicit_ids_snapshots_updates_deletes_and_small_batches(self):
         sid = storage.open_session_sync(123, 100)
