@@ -390,8 +390,6 @@ def _record_group_snapshot(group_id: int | str, day: str, members: Set[int | str
             "ON CONFLICT(group_id, day) DO NOTHING",
             (group_id, day, json.dumps(sorted(members))),
         ),
-        ("UPDATE group_daily_stats SET member_ids = NULL "
-         "WHERE group_id = ? AND day < ? AND member_ids IS NOT NULL", (group_id, day)),
         ("SELECT day, total, change, added, removed FROM group_daily_stats WHERE group_id = ? AND day = ?",
          (group_id, day)),
     ])
