@@ -1,6 +1,7 @@
 """存储契约同时跑 SQLite 和 D1 HTTP 协议模拟；不读取真实配置、无需云端凭据。"""
 
 from concurrent.futures import ThreadPoolExecutor
+import asyncio
 import copy
 import importlib.util
 import io
@@ -10,11 +11,13 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from src.database import D1Database, D1Error, SQLiteDatabase, normalize_storage_config
+from src.mirror import BothDatabase, TABLES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -183,6 +186,243 @@ class D1Contract(SQLiteContract):
             self.assertIsInstance(storage.get_database(), SQLiteDatabase)
 
 
+class BothContract(SQLiteContract):
+    def configure_backend(self):
+        self.path = Path(self.tmp.name) / "archive.db"
+        self.cloud = Path(self.tmp.name) / "cloud.db"
+        self.simulator = D1Simulator(self.cloud)
+        patch("src.database.request.build_opener", return_value=self.simulator).start()
+        patch.object(storage, "DB_PATH", None).start()
+        patch.object(cfg, "ARCHIVE_DIR", self.tmp.name).start()
+        patch.object(cfg, "STORAGE", {"backend": "both", "d1": SETTINGS}).start()
+
+    def drain(self, db=None, limit=50):
+        db = db or storage.get_database()
+        for _ in range(100):
+            if not db.pending_count():
+                return db
+            db.sync_once(storage._SCHEMA, limit=limit)
+        self.fail("outbox did not drain")
+
+    def assert_mirrored(self):
+        local = SQLiteDatabase(str(self.path))
+        remote = SQLiteDatabase(str(self.cloud))
+        for table, columns in TABLES.items():
+            names = ",".join(f'"{column}"' for column in columns)
+            sql = f'SELECT {names} FROM "{table}"'
+            self.assertEqual(sorted(map(repr, local.execute(sql).fetchall())),
+                             sorted(map(repr, remote.execute(sql).fetchall())), table)
+
+    def test_explicit_ids_snapshots_updates_deletes_and_small_batches(self):
+        sid = storage.open_session_sync(123, 100)
+        storage.record_events_sync(sid, [{"event_type": "audit", "time": 101},
+                                         {"event_type": "audit", "time": 102}])
+        self.test_friend_snapshots_and_report_delivery_idempotence()
+        self.test_group_diff_duplicate_sample_cascade_and_legacy_baseline()
+        storage.close_session_by_window_sync(sid, 100, 110, "done")
+        self.drain(limit=2)
+        self.assert_mirrored()
+        self.assertEqual(SQLiteDatabase(str(self.cloud)).execute("SELECT count(*) FROM session_events").fetchone(), (2,))
+        storage.cleanup_expired_sync(1, 100000)
+        self.drain(limit=1)
+        self.assert_mirrored()
+
+    def test_atomic_rollback_and_ignored_duplicates_do_not_queue(self):
+        sid = storage.open_session_sync(123, 100)
+        storage.record_event_sync(sid, "msg", time=101, message_id=900)
+        db = storage.get_database()
+        count = db.pending_count()
+        self.assertFalse(storage.record_event_sync(sid, "dup", time=102, message_id=900))
+        self.assertEqual(db.pending_count(), count)
+        with self.assertRaises(sqlite3.Error):
+            db.batch([("UPDATE sessions SET status='closed' WHERE id=?", (sid,)),
+                      ("INSERT INTO session_events(session_id,time,event_type) VALUES(9999,1,'bad')", ())])
+        self.assertEqual(db.pending_count(), count)
+        self.assertEqual(storage.get_open_session_sync(123), sid)
+        self.drain(db)
+        self.assert_mirrored()
+
+    def test_offline_writes_restart_and_recovery(self):
+        with patch("src.database.request.build_opener") as opener:
+            opener.return_value.open.side_effect = URLError("offline")
+            storage.init_db_sync()
+            sid = storage.open_session_sync(123, 100)
+            storage.record_event_sync(sid, "audit", time=101)
+            self.assertEqual(storage.get_open_session_sync(123), sid)
+            opener.assert_not_called()
+            db = storage.get_database()
+            with self.assertRaises(D1Error):
+                db.sync_once(storage._SCHEMA)
+            self.assertEqual(db.pending_count(), 2)
+        storage.init_db_sync()
+        restarted = storage.get_database()
+        self.assertEqual(restarted.pending_count(), 2)
+        self.drain(restarted)
+        self.assert_mirrored()
+
+    def test_existing_history_seeded_once_and_sqlite_mode_writes_captured(self):
+        # 全新本地库先以 sqlite 模式运行，再启用 both，历史自动入队。
+        path = Path(self.tmp.name) / "existing.db"
+        with patch.object(storage, "DB_PATH", str(path)):
+            storage.init_db_sync()
+            sid = storage.open_session_sync(123, 100)
+            storage.record_event_sync(sid, "audit", time=101)
+        db = BothDatabase(str(path), SETTINGS)
+        db.initialize_mirror()
+        self.assertEqual(db.pending_count(), 2)
+        db.initialize_mirror()
+        self.assertEqual(db.pending_count(), 2)
+        # 回到 sqlite 后原触发器仍捕获新增行，之后可再次切到 both 补齐。
+        SQLiteDatabase(str(path)).execute("UPDATE sessions SET status='closed' WHERE id=?", (sid,))
+        self.assertEqual(db.pending_count(), 3)
+        self.drain(db)
+        self.assertEqual(SQLiteDatabase(str(self.cloud)).execute("SELECT id,status FROM sessions").fetchone(), (sid, "closed"))
+
+    def test_lost_response_after_commit_does_not_duplicate_null_message_ids(self):
+        sid = storage.open_session_sync(123, 100)
+        storage.record_events_sync(sid, [{"event_type": "audit", "time": 101},
+                                         {"event_type": "audit", "time": 102}])
+        db = storage.get_database()
+        db._prepare_remote(storage._SCHEMA, db._state()[0])
+        original = self.simulator.open
+
+        def lost_response(req, *, timeout):
+            response = original(req, timeout=timeout)
+            if any(s["sql"].startswith('INSERT INTO "session_events"') for s in json.loads(req.data)["batch"]):
+                response.close()
+                raise URLError("committed but response lost")
+            return response
+
+        with patch.object(self.simulator, "open", side_effect=lost_response):
+            with self.assertRaises(D1Error):
+                db.sync_once(storage._SCHEMA)
+        self.assertEqual(db.pending_count(), 3)
+        self.drain(storage.get_database())
+        self.assert_mirrored()
+        self.assertEqual(SQLiteDatabase(str(self.cloud)).execute("SELECT count(*) FROM session_events").fetchone(), (2,))
+
+    def test_lost_local_ack_after_parent_deletion_retries_without_fk_failure(self):
+        sid = storage.open_session_sync(123, 100)
+        storage.close_session_by_window_sync(sid, 100, 110, "done")
+        db = self.drain()
+        storage.record_event_sync(sid, "audit", time=101)
+        storage.cleanup_expired_sync(1, 100000)
+        with patch.object(db, "_acknowledge", side_effect=sqlite3.OperationalError("disk temporarily unavailable")):
+            with self.assertRaises(sqlite3.Error):
+                db.sync_once(storage._SCHEMA)
+        self.assertEqual(db.pending_count(), 3)
+        self.drain(db)
+        self.assert_mirrored()
+
+    def test_remote_failure_rolls_back_data_checkpoint_and_retains_queue(self):
+        sid = storage.open_session_sync(123, 100)
+        storage.record_event_sync(sid, "message", time=101, message_id=900)
+        db = storage.get_database()
+        db._prepare_remote(storage._SCHEMA, db._state()[0])
+        remote = SQLiteDatabase(str(self.cloud))
+        remote.batch([("INSERT INTO sessions(id,customer_uid,started_at) VALUES(999,1,1)", ()),
+                      ("INSERT INTO session_events(id,session_id,time,event_type,message_id) VALUES(999,999,1,'conflict',900)", ())])
+        with self.assertRaises(D1Error):
+            db.sync_once(storage._SCHEMA)
+        self.assertEqual(remote.execute("SELECT id FROM sessions WHERE id=?", (sid,)).fetchall(), [])
+        self.assertEqual(remote.execute("SELECT last_seq FROM _notify_bridge_mirror").fetchone(), (0,))
+        self.assertEqual(db.pending_count(), 2)
+        remote.batch([("DELETE FROM session_events", ()), ("DELETE FROM sessions", ())])
+        self.drain(db)
+        self.assert_mirrored()
+
+    def test_slow_http_does_not_block_local_writes_and_sync_workers_are_serialized(self):
+        storage.open_session_sync(123, 100)
+        db = storage.get_database()
+        db._prepare_remote(storage._SCHEMA, db._state()[0])
+        entered, release = threading.Event(), threading.Event()
+        original = self.simulator.open
+
+        def slow(req, *, timeout):
+            if any(s["sql"].startswith('INSERT INTO "sessions"') for s in json.loads(req.data)["batch"]):
+                entered.set()
+                if not release.wait(10):
+                    raise TimeoutError("test worker timed out")
+            return original(req, timeout=timeout)
+
+        with patch.object(self.simulator, "open", side_effect=slow), ThreadPoolExecutor(max_workers=3) as pool:
+            sync = pool.submit(db.sync_once, storage._SCHEMA)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(pool.submit(storage.open_session_sync, 456, 200).result(timeout=3), 2)
+                self.assertEqual(pool.submit(storage.get_database().sync_once, storage._SCHEMA).result(timeout=3), 0)
+            finally:
+                release.set()
+            sync.result(timeout=5)
+        self.drain(db)
+        self.assert_mirrored()
+
+    def test_nonempty_or_other_owner_target_refused_and_local_target_bound(self):
+        storage.open_session_sync(123, 100)
+        from src.database import initialize_schema
+        initialize_schema(D1Database(SETTINGS), storage._SCHEMA)
+        remote = SQLiteDatabase(str(self.cloud))
+        remote.execute("INSERT INTO sessions(customer_uid,started_at) VALUES(999,1)")
+        db = storage.get_database()
+        with self.assertRaises(D1Error):
+            db.sync_once(storage._SCHEMA)
+        self.assertEqual(remote.execute("SELECT customer_uid FROM sessions").fetchall(), [(999,)])
+        self.assertEqual(db.pending_count(), 1)
+        other = BothDatabase(str(self.path), {**SETTINGS, "database_id": "87654321-1234-1234-1234-123456789012"})
+        with self.assertRaises(D1Error):
+            other.initialize_mirror()
+        remote.execute("DELETE FROM sessions")
+        self.drain(db)
+        remote.execute("UPDATE _notify_bridge_mirror SET owner='other'")
+        storage.open_session_sync(456, 200)
+        with self.assertRaises(D1Error):
+            db.sync_once(storage._SCHEMA)
+        self.assertEqual(db.pending_count(), 1)
+
+    def test_remote_or_local_restore_sequence_regression_stops_sync(self):
+        storage.open_session_sync(123, 100)
+        db = self.drain()
+        storage.open_session_sync(456, 200)
+        remote = SQLiteDatabase(str(self.cloud))
+        remote.execute("UPDATE _notify_bridge_mirror SET last_seq=0")
+        with self.assertRaises(D1Error):
+            db.sync_once(storage._SCHEMA)
+        remote.execute("UPDATE _notify_bridge_mirror SET last_seq=999")
+        with self.assertRaises(D1Error):
+            db.sync_once(storage._SCHEMA)
+        self.assertEqual(db.pending_count(), 1)
+
+    def test_concurrent_local_writers_preserve_queue_order_and_ids(self):
+        def record(n):
+            sid = storage.open_session_sync(1000 + n, n)
+            storage.record_events_sync(sid, [{"event_type": "audit", "time": n + 1},
+                                             {"event_type": "audit", "time": n + 2}])
+            return sid
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            ids = list(pool.map(record, range(12)))
+        self.assertEqual(len(set(ids)), 12)
+        self.drain(limit=3)
+        self.assert_mirrored()
+
+    def test_background_worker_retries_and_propagates_cancellation(self):
+        db = storage.get_database()
+        waits = []
+
+        async def sleep(delay):
+            waits.append(delay)
+            if len(waits) == 3:
+                raise asyncio.CancelledError
+
+        with patch.object(storage, "get_database", return_value=db), \
+                patch.object(db, "sync_once", side_effect=[D1Error("offline"), 1, 0]) as sync, \
+                patch.object(storage.asyncio, "sleep", side_effect=sleep):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(storage.mirror_sync_loop())
+        self.assertEqual(waits, [60, 0.1, 5])
+        self.assertEqual(sync.call_count, 3)
+
+
 class D1TransportTests(unittest.TestCase):
     def test_http_and_network_errors_are_redacted_without_retry(self):
         for error in (HTTPError("url", 403, "secret SQL", None, None), URLError("test-token-never-log")):
@@ -221,6 +461,7 @@ class ConfigurationTests(unittest.TestCase):
                                      "CLOUDFLARE_D1_DATABASE_ID": SETTINGS["database_id"],
                                      "CLOUDFLARE_API_TOKEN": SETTINGS["api_token"]}):
             self.assertEqual(normalize_storage_config({"backend": "d1"})["d1"], SETTINGS)
+            self.assertEqual(normalize_storage_config({"backend": "both"}), {"backend": "both", "d1": SETTINGS})
         for settings in ({"backend": "bad"}, {"backend": "d1", "d1": {**SETTINGS, "account_id": "../bad"}},
                          {"backend": "d1", "d1": {**SETTINGS, "timeout_seconds": float("inf")}}):
             with self.assertRaises(ValueError):

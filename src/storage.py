@@ -1,4 +1,4 @@
-"""对话周期与人数历史存储层，支持本地 SQLite 和 Cloudflare D1。
+"""对话周期与人数历史存储层，支持 SQLite、Cloudflare D1 和双存储镜像。
 
 会话（sessions）与周期事件（session_events）的表结构和读写全部集中在本模块。
 同步数据库调用经 asyncio.to_thread 对外提供 async 接口；多条写入显式组成原子批次。
@@ -12,11 +12,13 @@
 import asyncio
 import json
 import os
+import sqlite3
 from collections.abc import Iterable, Set
 from typing import NamedTuple, NotRequired, TypedDict
 
 from . import config as cfg
-from .database import D1Database, SQLiteDatabase, initialize_schema
+from .database import D1Database, D1Error, SQLiteDatabase, initialize_schema
+from .mirror import BothDatabase
 from .log_setup import get_logger
 
 log = get_logger(__name__)
@@ -117,12 +119,16 @@ def cascade_key(group_ids: tuple[int, ...]) -> str:
 def get_database():
     if DB_PATH is None and cfg.STORAGE["backend"] == "d1":
         return D1Database(cfg.STORAGE["d1"])
+    if DB_PATH is None and cfg.STORAGE["backend"] == "both":
+        return BothDatabase(get_db_path(), cfg.STORAGE["d1"])
     return SQLiteDatabase(get_db_path())
 
 
 def get_storage_location() -> str:
     if DB_PATH is None and cfg.STORAGE["backend"] == "d1":
         return f"d1:{cfg.STORAGE['d1']['database_id']}"
+    if DB_PATH is None and cfg.STORAGE["backend"] == "both":
+        return f"both:{get_db_path()} -> d1:{cfg.STORAGE['d1']['database_id']}"
     return get_db_path()
 
 
@@ -133,7 +139,30 @@ def init_db_sync() -> None:
     if isinstance(db, SQLiteDatabase):
         os.makedirs(os.path.dirname(db.path) or ".", exist_ok=True)
     initialize_schema(db, _SCHEMA)
+    if isinstance(db, BothDatabase):
+        db.initialize_mirror()
     log.info("会话库已就绪: %s", get_storage_location())
+
+
+async def mirror_sync_loop() -> None:
+    """独立于 OneBot 连接同步 D1；失败留队，重启后继续，不阻塞本地业务。"""
+    db = get_database()
+    if not isinstance(db, BothDatabase):
+        return
+    failed = False
+    while True:
+        try:
+            count = await asyncio.to_thread(db.sync_once, _SCHEMA)
+            if failed:
+                log.info("D1 镜像同步已恢复")
+            failed = False
+            await asyncio.sleep(0.1 if count else 5)
+        except (OSError, sqlite3.Error) as exc:
+            # D1Error 已去除 SQL、参数和 token；仅打印已清理的远端错误。
+            detail = str(exc) if isinstance(exc, D1Error) else type(exc).__name__
+            log.warning("D1 镜像同步暂停，60 秒后重试；本地记录继续保存: %s", detail)
+            failed = True
+            await asyncio.sleep(60)
 
 
 def open_session_sync(customer_uid: int, started_at: float) -> int:

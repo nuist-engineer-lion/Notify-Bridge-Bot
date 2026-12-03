@@ -39,8 +39,8 @@ def normalize_storage_config(value: Any) -> dict:
     if not isinstance(value, dict):
         raise ValueError("storage 必须为配置映射")
     backend = value.get("backend", "sqlite")
-    if backend not in ("sqlite", "d1"):
-        raise ValueError("storage.backend 必须为 sqlite 或 d1")
+    if backend not in ("sqlite", "d1", "both"):
+        raise ValueError("storage.backend 必须为 sqlite、d1 或 both")
     if backend == "sqlite":
         return {"backend": backend}
     d1 = value.get("d1", {})
@@ -89,7 +89,9 @@ class SQLiteDatabase:
                     before = conn.total_changes
                     cursor = conn.execute(sql, params)
                     rows = cursor.fetchall() if cursor.description else []
-                    results.append(Result(rows, conn.total_changes - before, cursor.lastrowid))
+                    # changes() 仅统计业务语句本身，排除 both 模式的 outbox 触发器。
+                    changed = conn.execute("SELECT changes()").fetchone()[0] if conn.total_changes > before else 0
+                    results.append(Result(rows, changed, cursor.lastrowid))
                 return results
         finally:
             conn.close()

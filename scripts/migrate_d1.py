@@ -16,17 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from src.database import D1Database, normalize_storage_config, initialize_schema
-
-
-TABLES = {
-    "sessions": ("id", "customer_uid", "status", "started_at", "ended_at", "duration", "close_reason"),
-    "session_events": ("id", "session_id", "time", "event_type", "actor_uid", "message_id", "payload"),
-    "friend_daily_stats": ("day", "added", "removed", "total", "friend_ids", "pending"),
-    "group_daily_stats": ("group_id", "day", "total", "change", "added", "removed", "member_ids"),
-    "morning_report_deliveries": ("day", "group_id"),
-}
-KEYS = {"sessions": 1, "session_events": 1, "friend_daily_stats": 1,
-        "group_daily_stats": 2, "morning_report_deliveries": 2}
+from src.mirror import TABLES, KEYS
 
 
 def storage_schema() -> str:
@@ -146,7 +136,7 @@ def main(argv=None) -> int:
             raise ValueError("迁移配置须为 YAML 映射")
         settings = normalize_storage_config(raw.get("storage"))
         if settings["backend"] != "d1":
-            raise ValueError("迁移配置必须使用 storage.backend: d1")
+            raise ValueError("迁移配置必须使用 storage.backend: d1；both 模式首次启动会自动同步本地历史，无需迁移脚本")
         report = migrate(D1Database(settings["d1"]), source_rows(args.source), dry_run=args.dry_run)
         if args.report:
             with args.report.open("x", encoding="utf-8") as stream:

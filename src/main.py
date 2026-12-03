@@ -227,12 +227,19 @@ async def main():
     # 会话库初始化与启动恢复：队列客户补齐会话周期、清理孤儿会话、恢复耗时统计
     try:
         await storage.init_db()
+    except Exception:
+        log.exception("会话库初始化失败")
+        # both 必须成功安装本地事务队列后才能处理业务；此处不依赖云端在线。
+        if cfg.STORAGE["backend"] == "both":
+            raise
+    try:
         await history.recover_sessions()
         await history.restore_reply_durations()
     except Exception:
-        log.exception("会话库初始化/恢复失败")
+        log.exception("会话库恢复失败")
 
     _register_background_task(monitor_loop(), "monitor-loop")
+    _register_background_task(storage.mirror_sync_loop(), "d1-mirror-sync")
     # 冲刷上次运行中发送失败的通知 PR ack（已落盘队列）
     _register_background_task(flush_pending_acks(), "notice-ack-flush")
     # 本地终端 Shell 控制台（stdin 不可用时自动禁用）
