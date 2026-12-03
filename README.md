@@ -367,17 +367,6 @@ uv run python scripts/migrate_d1.py --source archives/archive.db \
   纯 `d1` 模式已投入使用后，不要直接切回旧 `archive.db`；先停机导出最新 D1 并核对，避免丢掉切换后的数据。
 - `scripts/import_jsonl.py` 默认使用配置的后端；显式传 `--db PATH` 则操作指定的本地 SQLite。
 
-### 验证
-
-```bash
-uv run --frozen python -m unittest discover -s tests -p 'test_d1_storage.py' -v
-```
-
-测试使用独立临时库和公开配置，同时覆盖本地 SQLite 与 D1 REST 协议模拟，检查消息去重、
-事务回滚、群成员差集、并发重复采样、人数及送达状态、错误脱敏、配置重启生效和迁移校验。
-模拟服务实际执行 SQL，但不能替代真实 D1 兼容性、账号权限、限额和网络连通性验证。
-接入实际凭据后，应先在测试 D1 中执行迁移与查询，再切换生产配置。
-
 ## 配置说明
 
 项目运行时读取根目录下的明文 `config.yaml`。
