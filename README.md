@@ -69,7 +69,7 @@
 | `.unmute` | 解除静音并汇总发出延后提醒（与终端 `unmute` 一致） | `.unmute` | 否 |
 | `.reload` | 重载当前明文配置（兼容 `.reload cfg`） | `.reload` | 否 |
 | `.reload remote` | 拉取远程仓库、解密应用配置后重载 | `.reload remote` | 否 |
-| `.reboot [slient]` | 保存状态并重启机器人进程；slient 跳过启动群通知 | `.reboot slient` | 否 |
+| `.reboot [silent]` | 保存状态并重启机器人进程；silent 跳过启动群通知 | `.reboot silent` | 否 |
 | `.help` | 显示帮助信息 | `.help` | 否 |
 | `.notice n` | 读取通知来源群最近共 n 条消息，合并创建一个通知 PR | `.notice 3` | 否 |
 
@@ -226,7 +226,7 @@ bot 启动后会在同一进程读取终端 stdin。控制台内 `quit` / `exit`
 | `unmute` | 解除静音并汇总延后提醒（与群内 `.unmute` 一致） |
 | `reload` | 重载明文 `config.yaml` |
 | `reload remote` | 拉取远程仓库、解密应用配置后重载 |
-| `reboot [slient]` | 保存状态并重启机器人进程；slient 跳过启动群通知 |
+| `reboot [silent]` | 保存状态并重启机器人进程；silent 跳过启动群通知 |
 | `say <qq\|all> <文本>` | 私聊发送纯文本；`all`=当前待回复队列；成功后关待回复会话 |
 | `bye <qq\|all>` | 发送结束语并关闭会话（`all`=队列全部） |
 | `close <qq\|all>` | 关闭会话、不发结束语（`all`=队列全部） |
@@ -249,7 +249,7 @@ bot 启动后会在同一进程读取终端 stdin。控制台内 `quit` / `exit`
 
 若信号处理器未能生效（极端情况），入口会兜底再保存一次状态。Shell 控制台的 `quit` / `exit` / `stop` 与 Ctrl+C 走同一优雅关停路径，**不会只退出控制台而让 bot 继续跑**。
 
-客服群 `.reboot` 或控制台 `reboot` 会先发送回执，再执行上述关停流程，最后以原解释器及启动参数重新启动机器人进程（读取最新代码和配置）。配置更新执行期间或机器人已在停止时拒绝重启。可使用 `.reboot slient`（控制台 `reboot slient`）跳过本次重启后的人数报表，重启前仍会发送回执。
+客服群 `.reboot` 或控制台 `reboot` 会先发送回执，再执行上述关停流程，最后以原解释器及启动参数重新启动机器人进程（读取最新代码和配置）。配置更新执行期间或机器人已在停止时拒绝重启。可使用 `.reboot silent`（控制台 `reboot silent`）跳过本次重启后的人数报表，重启前仍会发送回执。
 重启只负责保存状态和重新启动进程，不拉取代码或同步依赖；远程更新和依赖同步由 `.reload remote` 负责。使用 `uv` 启动时，重启会沿用当前 uv 虚拟环境的 Python。
 
 ## Cloudflare D1 存储

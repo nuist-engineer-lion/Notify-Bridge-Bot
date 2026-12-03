@@ -1177,7 +1177,7 @@ async def handle_group_command(event: GroupMessageEvent) -> bool:
             "• .unmute – 解除静音，并汇总发出延后提醒\n"
             "• .reload – 重新加载本地配置\n"
             "• .reload remote – 获取并应用远程更新\n"
-            "• .reboot [slient] – 保存状态并重启；slient 跳过重启后的启动群通知\n"
+            "• .reboot [silent] – 保存状态并重启；silent 跳过重启后的启动群通知\n"
             "• .help – 显示此帮助信息\n"
             "• .watch friends [条数] – 查看好友变化表，默认最近 7 条，最多 30 条\n"
             "• .watch groups [群号或级联名称] [条数] – 查看监控列表或人数变化表\n"
@@ -1348,9 +1348,9 @@ async def handle_group_command(event: GroupMessageEvent) -> bool:
     elif op == ".reboot":
         from . import main as app_main
         reboot_parts = cmd_text.split()
-        valid_reboot = reboot_parts in ([".reboot"], [".reboot", "slient"])
+        valid_reboot = reboot_parts in ([".reboot"], [".reboot", "silent"])
         if not valid_reboot:
-            message = "❌ 用法：.reboot [slient]"
+            message = "❌ 用法：.reboot [silent]"
         else:
             message = app_main.reboot_block_reason() or "🔄 正在重启机器人…"
         await cfg.client.call_api(
@@ -1361,7 +1361,7 @@ async def handle_group_command(event: GroupMessageEvent) -> bool:
         accepted = False
         if valid_reboot and not message.startswith("❌"):
             accepted = app_main.request_reboot(
-                f"group:{gid}:user:{event.user_id}", silent=reboot_parts[1:] == ["slient"],
+                f"group:{gid}:user:{event.user_id}", silent=reboot_parts[1:] == ["silent"],
             )
         _log_group_command(event, op, "已请求重启" if accepted else "重启请求被拒绝")
         return True
