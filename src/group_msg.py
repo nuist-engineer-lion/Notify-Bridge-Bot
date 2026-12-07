@@ -1388,11 +1388,12 @@ async def handle_group_command(event: GroupMessageEvent) -> bool:
                 # 开始回执发送失败不取消已受理的更新，结束后仍尝试发送结果。
                 pass
 
-        if arg == "remote":
-            success, update_message = await cfg.run_reload_cfg(remote=True, on_started=on_started)
-        else:
-            success, update_message = await cfg.run_reload_cfg()
-        await _send_reload_feedback(gid, msg_id, update_message)
+        with cfg.client.defer_reconnect():
+            if arg == "remote":
+                success, update_message = await cfg.run_reload_cfg(remote=True, on_started=on_started)
+            else:
+                success, update_message = await cfg.run_reload_cfg()
+            await _send_reload_feedback(gid, msg_id, update_message)
         _log_group_command(event, op, "配置更新完成" if success else "配置更新失败")
         return True
 

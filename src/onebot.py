@@ -6,9 +6,10 @@
 
 import asyncio
 import json
+import math
 import sqlite3
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -34,6 +35,19 @@ from .messages import message_segments
 log = get_logger(__name__)
 
 _FORWARD_REPORT_GRACE_SECONDS = 600.0
+_RECONNECT_DRAIN_SECONDS = 30.0
+
+
+def validate_ws_settings(ws_url: str, token: str, ws_receive_timeout: float) -> None:
+    """沿用官方 URL 校验，但不在错误回显中暴露地址或令牌。"""
+    if not isinstance(ws_url, str) or not isinstance(token, str):
+        raise ValueError("ws_url 和 ws_token 必须为字符串")
+    try:
+        OneBotConfig(onebot_ws_urls={ws_url}, onebot_access_token=token or None)
+    except ValueError:
+        raise ValueError("ws_url 必须为有效的 ws:// 或 wss:// 地址") from None
+    if not math.isfinite(ws_receive_timeout) or ws_receive_timeout <= 0:
+        raise ValueError("ws_receive_timeout 必须为大于 0 的有限秒数")
 
 # 协议字段核对基线（2026-10-31）：
 # SnowLuma/SnowLuma v2.2.1 @8ffd314260e9e2b6967eeca494d87aa5be046c34，已实测；
@@ -274,6 +288,7 @@ class OneBotClient:
     """将官方适配器嵌入现有异步入口，按顺序分发原始消息事件。"""
 
     def __init__(self, ws_url: str, token: str = "", *, ws_receive_timeout: float = 90.0):
+        validate_ws_settings(ws_url, token, ws_receive_timeout)
         self.ws_url = ws_url
         self.token = token
         self.ws_receive_timeout = ws_receive_timeout
@@ -281,12 +296,44 @@ class OneBotClient:
         self._bot = None
         self._worker: asyncio.Task | None = None
         self._stop = asyncio.Event()
+        self._connection_changed = asyncio.Event()
+        self._idle = asyncio.Event()
+        self._idle.set()
+        self._active_calls = 0
+        self._reconnect_holds = 0
         self._queue = _EventBuffer()
         self._forward_reports: set[_ForwardReport] = set()
 
     @property
     def is_running(self) -> bool:
         return self._bot is not None
+
+    def reconfigure(self, ws_url: str, token: str, *, ws_receive_timeout: float) -> bool:
+        """发布新连接参数，后台重建适配器；保留业务迭代器和事件队列。"""
+        validate_ws_settings(ws_url, token, ws_receive_timeout)
+        if (ws_url, token, ws_receive_timeout) == (self.ws_url, self.token, self.ws_receive_timeout):
+            return False
+        self.ws_url, self.token, self.ws_receive_timeout = ws_url, token, ws_receive_timeout
+        self._connection_changed.set()
+        log.info("OneBot WS 配置已更新，将在当前请求结束后重连")
+        return True
+
+    def _update_idle(self) -> None:
+        if self._stop.is_set() or not (self._active_calls or self._reconnect_holds):
+            self._idle.set()
+        else:
+            self._idle.clear()
+
+    @contextmanager
+    def defer_reconnect(self):
+        """群内重载先通过旧连接发送结果，再允许切换连接。"""
+        self._reconnect_holds += 1
+        self._update_idle()
+        try:
+            yield
+        finally:
+            self._reconnect_holds -= 1
+            self._update_idle()
 
     def _receive(self, raw: dict[str, Any]) -> None:
         # 心跳仅维持连接；保留 lifecycle，让业务入口及时执行启动初始化。
@@ -346,14 +393,26 @@ class OneBotClient:
 
     async def _run(self) -> None:
         try:
-            driver = Driver(
-                Env(_env_file=None),
-                Config(_env_file=None, driver="~aiohttp", api_timeout=10.0),
-            )
-            _BridgeAdapter(driver, self)
-            # 将库的生命周期放在同一个任务内，保留现有入口的信号和关停处理。
-            async with driver._lifespan:
-                await self._stop.wait()
+            while not self._stop.is_set():
+                # 重建时读取最新参数；退出旧适配器前发生的多次更新合并生效。
+                self._connection_changed.clear()
+                driver = Driver(
+                    Env(_env_file=None),
+                    Config(_env_file=None, driver="~aiohttp", api_timeout=10.0),
+                )
+                _BridgeAdapter(driver, self)
+                async with driver._lifespan:
+                    await self._connection_changed.wait()
+                    try:
+                        async with asyncio.timeout(_RECONNECT_DRAIN_SECONDS):
+                            while not self._stop.is_set() and (self._active_calls or self._reconnect_holds):
+                                await self._idle.wait()
+                    except TimeoutError:
+                        log.warning("等待当前 API 请求结束超时，继续切换 OneBot WS 连接")
+                    # 在生命周期退出前阻止新请求落入即将关闭的连接。
+                    self._bot = None
+                if not self._stop.is_set():
+                    log.info("正在使用更新后的配置重连 OneBot WS")
         finally:
             self._bot = None
             self._queue.shutdown()
@@ -365,6 +424,7 @@ class OneBotClient:
         if self._worker is not None:
             raise RuntimeError("OneBot 事件循环已启动")
         self._stop.clear()
+        self._update_idle()
         self._queue.close()
         self._queue = _EventBuffer()
         worker = self._worker = asyncio.create_task(self._run(), name="onebot-adapter")
@@ -387,6 +447,8 @@ class OneBotClient:
 
     async def close(self) -> None:
         self._stop.set()
+        self._connection_changed.set()
+        self._update_idle()
         worker = self._worker
         if worker is not None:
             try:
@@ -400,9 +462,15 @@ class OneBotClient:
         bot = self._bot
         if bot is None:
             raise RuntimeError("OneBot 客户端未连接")
-        if action == "send_group_forward_msg":
-            return await self._send_group_forward(bot, params)
-        return await bot.call_api(action, **params)
+        self._active_calls += 1
+        self._update_idle()
+        try:
+            if action == "send_group_forward_msg":
+                return await self._send_group_forward(bot, params)
+            return await bot.call_api(action, **params)
+        finally:
+            self._active_calls -= 1
+            self._update_idle()
 
     async def _send_group_forward(self, bot, params: dict) -> Any:
         nodes = params["messages"] = _forward_nodes(params.get("messages", []))

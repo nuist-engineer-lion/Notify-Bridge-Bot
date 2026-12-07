@@ -384,8 +384,8 @@ uv run python scripts/migrate_d1.py --source archives/archive.db \
 
 | 配置项 | 说明 |
 |--------|------|
-| `ws_url` / `ws_token` | OneBot v11 正向 WebSocket 地址与访问令牌 |
-| `ws_receive_timeout` | WS 接收空闲超时，单位秒，默认 `90`，须为大于 0 的有限值；修改后需重启 |
+| `ws_url` / `ws_token` | OneBot v11 正向 WebSocket 地址与访问令牌，支持热重载，修改后自动重连 |
+| `ws_receive_timeout` | WS 接收空闲超时，单位秒，默认 `90`，须为大于 0 的有限值；热重载后自动重连 |
 | `internal_group_id` | 接收提醒、执行命令、查看状态的内部群号 |
 | `whitelist` | 不参与待回复监控的 QQ 号 |
 | `milestones` | 超时催办节点，单位为分钟 |
@@ -423,7 +423,7 @@ uv run python scripts/migrate_d1.py --source archives/archive.db \
 
 机器人主动连接 `ws_url`，需要服务端提供同时支持事件上报和 API 调用的正向 WS 接口（通常称为 `Universal`）；本项目不监听反向 WS 连接。服务端应在连接建立时发送 OneBot v11 的 `meta_event.lifecycle.connect` 事件。`ws_token` 会作为 `Authorization: Bearer ...` 发送。
 
-NapCat 的 `heartInterval: 30000` 表示每 30 秒上报一次心跳。客户端接收超时默认使用 90 秒，给心跳延迟留出余量；旧配置未填写 `ws_receive_timeout` 时也使用此默认值。若服务端心跳间隔更长，请相应增大该值并重启。连续超过该时长未收到任何 WS 消息仍会触发官方重连流程；消息发送等 API 调用的超时独立计算。
+NapCat 的 `heartInterval: 30000` 表示每 30 秒上报一次心跳。客户端接收超时默认使用 90 秒，给心跳延迟留出余量；旧配置未填写 `ws_receive_timeout` 时也使用此默认值。若服务端心跳间隔更长，请相应增大该值并重载配置。连续超过该时长未收到任何 WS 消息仍会触发官方重连流程；消息发送等 API 调用的超时独立计算。
 
 事件按接收顺序处理，内存队列最多保留 1024 条原始事件；超出部分使用临时 SQLite 磁盘缓冲，避免业务处理较慢时持续占用内存，也让同一 WebSocket 上的 API 响应继续被接收。心跳不进入业务队列。临时缓冲仅用于当前运行，关闭客户端时清理，不提供崩溃后的事件重放保证。
 
@@ -683,6 +683,7 @@ sudo install -m 600 /path/to/age.key /etc/notifybot/age.key
 
 - `.reload`：只重读当前明文 `config.yaml` 并回报成败，**不** `git pull`、**不**展示配置内容。
 - 热重载先完整解析候选配置及其派生设置，全部成功后统一生效；任一转换失败时保留原配置，不会出现部分设置已切换的状态。
+- `ws_url`、`ws_token`、`ws_receive_timeout` 支持热重载：控制台 `reload`、群内 `.reload` 或约每 60 秒的文件检测均可触发，离线时仍检测配置。参数变化后自动关闭旧连接并重建适配器，保留业务状态及已入队事件，不重启进程。群内重载先尝试发送结果，再切换连接；最多等待当前请求 30 秒，超时仍会切换，尚未完成的 API 请求可能失败，不自动重发。新配置暂不可用时按官方适配器逻辑持续重试，可再次修改配置恢复；WS 断开期间的消息能否补发取决于协议端。
 - 兼容旧输入 `.reload cfg` / `.update cfg`，行为与 `.reload` 相同。
 - `.reload remote`（兼容 `.update remote`）：依次执行 `git pull --ff-only` → `scripts/apply-encrypted-config`（Windows 使用 `.ps1`）→ `uv sync --python <当前解释器>` → 重载配置。任一步失败即停止后续步骤；拉取限时 120 秒、解密限时 60 秒、依赖同步限时 180 秒，执行期间重复重载和重启请求会提示稍后重试。沿用部署主机的 sops 和 age 私钥配置，不展示解密内容。
 - 依赖同步在项目根目录执行；虚拟环境运行时明确同步当前实际运行环境，避免装到另一个 `.venv`。uv 优先从 PATH 查找，也兼容用户目录 `.local/bin`；找不到 uv 时报告失败。建议使用 `uv run python main.py` 或项目虚拟环境的 Python 启动服务。

@@ -230,6 +230,12 @@ async def monitor_loop():
     while True:
         await asyncio.sleep(60)
 
+        # 离线时仍需读取配置，才能用更新后的 WS 地址或令牌恢复连接。
+        try:
+            cfg.maybe_reload_config_from_disk()
+        except Exception:
+            log.exception("巡检配置热重载异常")
+
         if not cfg.client.is_running:
             client_was_down = True
             continue
@@ -244,12 +250,6 @@ async def monitor_loop():
                         log.info("客户端恢复后补发延后通知，涉及 %d 名客户", flushed)
                 except Exception:
                     log.exception("客户端恢复后补发延后通知失败")
-
-        # 检测明文配置是否被远端解密更新
-        try:
-            cfg.maybe_reload_config_from_disk()
-        except Exception:
-            log.exception("巡检配置热重载异常")
 
         # ===== 临时静音到期自动解除并汇总 =====
         try:

@@ -15,7 +15,7 @@ import yaml
 from nonebot.adapters.onebot.v11 import MessageSegment
 
 from .models import CustomerData, ForwardMonitorData, DelayedNotification, RecallableSendData
-from .onebot import OneBotClient
+from .onebot import OneBotClient, validate_ws_settings
 from .database import normalize_storage_config
 
 from .log_setup import configure_logging, get_logger, project_logger
@@ -26,7 +26,7 @@ configure_logging()
 # ================= 加载配置 =================
 CONFIG_PATH = "config.yaml"
 RELOAD_STATUS_PATH = "archives/reload-status.json"
-RESTART_REQUIRED_KEYS = {"ws_url", "ws_token", "ws_receive_timeout", "archive_dir", "state_file", "storage"}
+RESTART_REQUIRED_KEYS = {"archive_dir", "state_file", "storage"}
 GIT_LOG_LIMIT = 8
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -276,6 +276,7 @@ def _apply_config(new_config: dict[str, Any], *, initial: bool) -> list[str]:
     if not math.isfinite(ws_receive_timeout) or ws_receive_timeout <= 0:
         raise ValueError("ws_receive_timeout 必须为大于 0 的有限秒数")
     applied_config["ws_receive_timeout"] = ws_receive_timeout
+    validate_ws_settings(applied_config["ws_url"], applied_config["ws_token"], ws_receive_timeout)
     restart_only_changes: list[str] = []
 
     if not initial and config:
@@ -358,6 +359,8 @@ def _apply_config(new_config: dict[str, Any], *, initial: bool) -> list[str]:
     # 无 await：验证全部通过后一次性发布，失败路径不需要回滚。
     globals().update(snapshot)
     project_logger.setLevel(level.upper())
+    if not initial:
+        client.reconfigure(WS_URL, WS_TOKEN, ws_receive_timeout=ws_receive_timeout)
 
     return restart_only_changes
 
