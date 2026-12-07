@@ -372,7 +372,7 @@ uv run python scripts/migrate_d1.py --source archives/archive.db \
 
 ## 拉取腾讯文档智能表格
 
-设置 `repair_hat.enabled: true` 后，机器人按 `repair_hat.cron` 拉取《修机记录表（收集结果）》的当前视图。Cron 使用北京时间，格式为「分 时 日 月 星期」。默认 `"30 17 * * 0"` 表示每周日 17:30。也可设为 `"0 9 * * MON-FRI"` 在工作日 09:00 拉取，或 `"*/30 * * * *"` 每半小时拉取。`repair_hat.cron` 和 `repair_hat.technicians` 支持热重载。旧配置的 `weekday` 和 `time` 在省略 `cron` 时仍有效。
+在本地 `config.yaml` 的 `repair_hat.source_url` 填入可匿名读取的腾讯文档智能表格链接，再设置 `repair_hat.enabled: true`。机器人按 `repair_hat.cron` 拉取该表的当前视图。Cron 使用北京时间，格式为「分 时 日 月 星期」。默认 `"30 17 * * 0"` 表示每周日 17:30。也可设为 `"0 9 * * MON-FRI"` 在工作日 09:00 拉取，或 `"*/30 * * * *"` 每半小时拉取。`repair_hat.cron` 和 `repair_hat.technicians` 支持热重载。旧配置的 `weekday` 和 `time` 在省略 `cron` 时仍有效。
 
 机器人恢复运行后补拉最近一次错过的计划任务，计划同步失败后每 5 分钟重试。客服内部群可发送 `.repair sync` 立即执行。定时和手动触发共用后台任务，手动执行可补齐最近一次到期的计划任务。
 
