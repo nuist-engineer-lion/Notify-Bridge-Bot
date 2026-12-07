@@ -93,6 +93,43 @@ CREATE TABLE IF NOT EXISTS morning_report_deliveries (
     group_id INTEGER NOT NULL,
     PRIMARY KEY (day, group_id)
 );
+
+CREATE TABLE IF NOT EXISTS repair_records (
+    document_id TEXT NOT NULL,
+    sheet_id TEXT NOT NULL,
+    view_id TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    customer_qq TEXT,
+    submitted_at_ms INTEGER,
+    technician_name TEXT,
+    values_json TEXT NOT NULL,
+    visible INTEGER NOT NULL,
+    PRIMARY KEY (document_id, sheet_id, view_id, record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_repair_customer ON repair_records
+    (document_id, sheet_id, view_id, customer_qq, submitted_at_ms DESC) WHERE visible = 1;
+
+CREATE TABLE IF NOT EXISTS repair_sources (
+    source_url TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL,
+    sheet_id TEXT NOT NULL,
+    view_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    fields_json TEXT NOT NULL,
+    scheduled_for TEXT
+);
+
+CREATE TABLE IF NOT EXISTS repair_complaints (
+    message_id TEXT PRIMARY KEY,
+    customer_qq TEXT NOT NULL,
+    complaint_at_ms INTEGER NOT NULL,
+    document_id TEXT NOT NULL,
+    sheet_id TEXT NOT NULL,
+    view_id TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    technician_name TEXT NOT NULL,
+    technician_qq TEXT NOT NULL
+);
 """
 
 

@@ -17,6 +17,7 @@ from nonebot.adapters.onebot.v11 import MessageSegment
 from .models import CustomerData, ForwardMonitorData, DelayedNotification, RecallableSendData
 from .onebot import OneBotClient, validate_ws_settings
 from .database import normalize_storage_config
+from .repair_config import parse_repair_settings
 
 from .log_setup import configure_logging, get_logger, project_logger
 
@@ -181,6 +182,7 @@ NIGHT_SUMMARY_TIME = "08:00"
 # ================= AI 回复建议（OpenAI 兼容接口） =================
 # 空字典表示未启用；ai.py 每次调用时读取，可通过 .reload cfg 在线开关/换模型
 AI_SUGGESTION: dict[str, Any] = {}
+REPAIR_HAT = parse_repair_settings(None)
 
 # ================= 通知 PR（通知群消息自动转主页通知） =================
 # 空字典表示未启用；notice_pr.py 每次调用时读取，可通过 .reload cfg 在线开关/改群号
@@ -340,6 +342,7 @@ def _apply_config(new_config: dict[str, Any], *, initial: bool) -> list[str]:
         "NIGHT_END": night_mode.get("end", "08:00"),
         "NIGHT_SUMMARY_TIME": night_mode.get("summary_time", "08:00"),
         "AI_SUGGESTION": dict(applied_config.get("ai_suggestion", {}) or {}),
+        "REPAIR_HAT": parse_repair_settings(applied_config.get("repair_hat")),
         "NOTICE_PR": dict(applied_config.get("notice_pr", {}) or {}),
         "ARCHIVE_DIR": applied_config.get("archive_dir", "archives"),
         "STATE_FILE": applied_config.get("state_file", "state.json"),

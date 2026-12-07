@@ -22,7 +22,7 @@ from .new_user import handle_friend_request
 from .group_msg import handle_group_emoji, handle_group_poke, handle_group_command
 from .notice_pr import flush_pending_acks
 from .shell_console import shell_console_loop
-from . import storage
+from . import repairhat, storage
 from . import history
 from .customer_profiles import cache as customer_profiles
 
@@ -240,6 +240,7 @@ async def main():
 
     _register_background_task(monitor_loop(), "monitor-loop")
     _register_background_task(storage.mirror_sync_loop(), "d1-mirror-sync")
+    _register_background_task(repairhat.sync_loop(), "repair-records-sync")
     # 冲刷上次运行中发送失败的通知 PR ack（已落盘队列）
     _register_background_task(flush_pending_acks(), "notice-ack-flush")
     # 本地终端 Shell 控制台（stdin 不可用时自动禁用）

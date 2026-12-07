@@ -45,7 +45,7 @@ def source_rows(source: Path) -> dict[str, list[tuple]]:
             data = {}
             for table, columns in TABLES.items():
                 if table not in found:
-                    if table == "morning_report_deliveries":
+                    if table in {"morning_report_deliveries", "repair_records", "repair_sources", "repair_complaints"}:
                         data[table] = []
                         continue
                     raise ValueError(f"源数据库缺少表 {table}")

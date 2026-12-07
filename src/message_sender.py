@@ -2,12 +2,13 @@ import time
 import asyncio
 import random
 import statistics
+from dataclasses import dataclass
 
 from nonebot.adapters.onebot.v11 import MessageSegment
 from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
 
 from . import config as cfg
-from . import ai
+from . import ai, repairhat
 from .customer_profiles import cache as customer_profiles
 from .log_setup import get_logger
 from .config import (
@@ -17,6 +18,7 @@ from .config import (
     client,
 )
 from .models import CustomerData
+from .repair_config import Technician
 from .messages import message_label, message_segments
 from .utils import format_duration, get_current_available_members
 from .state import save_state
@@ -309,16 +311,22 @@ def format_customer_profile(user_id: int, nickname: str, remark: str) -> str:
     return f"QQ号：{user_id}\n昵称：{nickname}\n备注：{remark}"
 
 
+@dataclass
+class Reminder:
+    nodes: list[MessageSegment]
+    technicians: dict[str, Technician]
+
+
 async def build_reminder_nodes(
     group_id: int, customer_list: list[tuple[int, CustomerData]], max_age_seconds: int | None,
-) -> list[MessageSegment]:
+) -> Reminder:
     """按客户构造资料、AI 建议及聊天记录，尚未向群发送消息。"""
     if max_age_seconds is None:
         max_age_seconds = cfg.RECENT_MESSAGE_MAX_AGE
 
     if not customer_list:
         log.debug("提醒客户列表为空，跳过转发")
-        return []
+        return Reminder([], {})
 
     log.info("开始构造合并转发 -> 群 %d, 共 %d 名客户", group_id, len(customer_list))
 
@@ -342,7 +350,7 @@ async def build_reminder_nodes(
 
     if not forwarded_customers:
         log.warning("所有客户均无%d秒内消息，取消发送合并转发", max_age_seconds)
-        return []
+        return Reminder([], {})
 
     customer_history_nodes: dict[int, list[MessageSegment]] = {}
     context_by_customer: dict[int, list[dict]] = {}
@@ -354,11 +362,25 @@ async def build_reminder_nodes(
         )
 
     # AI 建议在合并转发第一层独立成条；失败不影响客户资料和历史消息。
+    repair_settings = cfg.REPAIR_HAT
     try:
-        suggestions = await ai.suggest_for_customers(context_by_customer)
+        suggestions = await ai.suggest_for_customers(context_by_customer, repair_hat=repair_settings.enabled)
     except Exception as e:
         log.warning("AI建议生成失败，本次提醒不含建议: %s", e)
         suggestions = {}
+
+    complaint_technicians: dict[int, Technician | None] = {}
+    if repair_settings.enabled:
+        complaints = []
+        for qq, suggestion in suggestions.items():
+            complaint, reply = ai.parse_repair_suggestion(suggestion)
+            suggestions[qq] = ai.limit_suggestion(reply)
+            if complaint:
+                complaints.append(qq)
+        matches = await asyncio.gather(*(
+            repairhat.complaint_technician(repair_settings, qq, context_by_customer[qq]) for qq in complaints
+        ))
+        complaint_technicians = dict(zip(complaints, matches))
 
     profiles = customer_profiles.get_profiles(
         [qq for qq, _ in forwarded_customers], messages=messages_by_id.values(),
@@ -366,13 +388,16 @@ async def build_reminder_nodes(
     suggestion_count = 0
     for qq, _ in forwarded_customers:
         nickname, remark = profiles[qq]
+        profile = format_customer_profile(qq, nickname, remark)
+        if technician := complaint_technicians.get(qq):
+            profile = f"客诉｜关联维修人：{technician.name}（{technician.qq}）\n{profile}"
+        elif qq in complaint_technicians:
+            profile = f"客诉｜维修人待核对\n{profile}"
         outer_nodes.append(
             MessageSegment.node_custom(
                 nickname=nickname,
                 user_id=str(qq),
-                content=message_segments([
-                    MessageSegment.text(format_customer_profile(qq, nickname, remark)),
-                ]),
+                content=message_segments([MessageSegment.text(profile)]),
             )
         )
         suggestion = suggestions.get(qq)
@@ -399,7 +424,8 @@ async def build_reminder_nodes(
         suggestion_count, len(forwarded_customers),
     )
 
-    return outer_nodes
+    technicians = {technician.qq: technician for technician in complaint_technicians.values() if technician}
+    return Reminder(outer_nodes, technicians)
 
 
 async def send_reminder_nodes(group_id: int, nodes: list[MessageSegment]) -> int:
@@ -407,27 +433,6 @@ async def send_reminder_nodes(group_id: int, nodes: list[MessageSegment]) -> int
     message_id = int(response["message_id"])
     log.info("收到合并转发回执: group_id=%d message_id=%d", group_id, message_id)
     return message_id
-
-
-async def send_nested_forward(
-    group_id: int, customer_list: list[tuple[int, CustomerData]], summary_text: str,
-    max_age_seconds: int | None = None,
-) -> int | None:
-    """摘要仅在转发外展示，返回已确认的合并转发消息 ID。"""
-    nodes = await build_reminder_nodes(group_id, customer_list, max_age_seconds)
-    if not nodes:
-        return None
-    try:
-        return await send_reminder_nodes(group_id, nodes)
-    except (NetworkError, TimeoutError) as e:
-        log.warning("合并转发回执未确认，跳过贴表情: group_id=%d error=%s", group_id, e)
-        return None
-    except ActionFailed as e:
-        log.error("协议端拒绝合并转发: group_id=%d retcode=%s", group_id, e.info.get("retcode"))
-        return None
-    except Exception:
-        log.exception("合并转发未取得消息 ID，跳过贴表情: group_id=%d", group_id)
-        return None
 
 
 async def send_forward_from_message_ids(
@@ -550,21 +555,28 @@ def register_recallable_send(feedback_msg_id: int, customer_msg_id: int, custome
     }
 
 
-async def mention_available_member(group_id: int, summary: str) -> None:
+async def send_reminder_summary(
+    group_id: int, summary: str, *, technicians: dict[str, Technician], forward_id: int | None = None,
+) -> None:
     available = get_current_available_members()
-    if available:
-        chosen = random.choice(available)
-        at_msg: list[MessageSegment] = [
-            MessageSegment.at(str(chosen)),
-            MessageSegment.text(f" {summary}"),
-        ]
-        try:
-            await client.call_api("send_group_msg", group_id=str(group_id), message=at_msg)
-            log.info("已发送 @%d 提醒: %s", chosen, summary)
-        except Exception:
-            log.exception("发送 @ 提醒失败")
-    else:
+    chosen = str(random.choice(available)) if available else None
+    if not chosen and not technicians:
         log.debug("当前无可用成员，跳过 @ 提醒")
+        return
+    message: list[MessageSegment] = []
+    if technicians and forward_id is not None:
+        message.append(MessageSegment.reply(str(forward_id)))
+    if chosen and chosen not in technicians:
+        message.extend([MessageSegment.at(chosen), MessageSegment.text(" ")])
+    message.append(MessageSegment.text(summary))
+    if technicians:
+        message.append(MessageSegment.text("\n客诉｜关联维修人："))
+        for technician in technicians.values():
+            message.extend([MessageSegment.at(technician.qq), MessageSegment.text(f"（{technician.name}） ")])
+    try:
+        await client.call_api("send_group_msg", group_id=str(group_id), message=message)
+    except Exception:
+        log.exception("发送 @ 提醒失败")
 
 
 async def register_reminder(
@@ -595,10 +607,25 @@ async def send_reminder_with_at(
     notice_type: str | None = None,
     milestone: int | None = None,
 ) -> int | None:
-    await mention_available_member(group_id, summary)
-    message_id = await send_nested_forward(group_id, customer_list, summary, max_age_seconds)
-    if message_id is not None:
-        await register_reminder(group_id, message_id, customer_list, summary, notice_type, milestone)
+    reminder = await build_reminder_nodes(group_id, customer_list, max_age_seconds)
+    if not reminder.technicians:
+        await send_reminder_summary(group_id, summary, technicians={})
+    if not reminder.nodes:
+        return None
+    try:
+        message_id = await send_reminder_nodes(group_id, reminder.nodes)
+    except (NetworkError, TimeoutError) as e:
+        log.warning("合并转发回执未确认，跳过贴表情: group_id=%d error=%s", group_id, e)
+        return None
+    except ActionFailed as e:
+        log.error("协议端拒绝合并转发: group_id=%d retcode=%s", group_id, e.info.get("retcode"))
+        return None
+    except Exception:
+        log.exception("合并转发未取得消息 ID，跳过贴表情: group_id=%d", group_id)
+        return None
+    await register_reminder(group_id, message_id, customer_list, summary, notice_type, milestone)
+    if reminder.technicians:
+        await send_reminder_summary(group_id, summary, technicians=reminder.technicians, forward_id=message_id)
     return message_id
 
 
