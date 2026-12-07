@@ -33,14 +33,21 @@ def save_view(source_url: str, snapshot: dict, scheduled_for: str | None) -> Syn
     scope = snapshot["document_id"], snapshot["sheet_id"], snapshot["view_id"]
     revision = snapshot["revision"]
     fields = {field["id"]: field["type"] for field in snapshot["fields"]}
-    if fields.get(CUSTOMER_QQ) != "text" or fields.get(SUBMITTED_AT) != "datetime" or fields.get(TECHNICIAN_NAME) != "text":
+    submitted_at = SUBMITTED_AT
+    if fields.get(submitted_at) != "datetime":
+        candidates = [field["id"] for field in snapshot["fields"]
+                      if field["type"] == "datetime" and field["name"] == "提交时间（自动）"]
+        if len(candidates) != 1:
+            raise PullError("当前视图缺少唯一的自动提交时间字段")
+        submitted_at = candidates[0]
+    if fields.get(CUSTOMER_QQ) != "text" or fields.get(TECHNICIAN_NAME) != "text":
         raise PullError("当前视图缺少维修记录所需的 QQ 号、提交时间或维修师姓名字段")
 
     rows = []
     for record in snapshot["records"]:
         cells = record["values"]
         qq = normalize_qq(cells[CUSTOMER_QQ] or "")
-        rows.append((record["id"], qq, cells[SUBMITTED_AT], cells[TECHNICIAN_NAME],
+        rows.append((record["id"], qq, cells[submitted_at], cells[TECHNICIAN_NAME],
                      json.dumps(cells, ensure_ascii=False, sort_keys=True)))
 
     db = storage.get_database()
@@ -61,7 +68,8 @@ def save_view(source_url: str, snapshot: dict, scheduled_for: str | None) -> Syn
                 customer_qq=excluded.customer_qq, submitted_at_ms=excluded.submitted_at_ms,
                 technician_name=excluded.technician_name, values_json=excluded.values_json, visible=1
             WHERE repair_records.values_json IS NOT excluded.values_json
-               OR repair_records.customer_qq IS NOT excluded.customer_qq OR repair_records.visible=0""",
+               OR repair_records.customer_qq IS NOT excluded.customer_qq
+               OR repair_records.submitted_at_ms IS NOT excluded.submitted_at_ms OR repair_records.visible=0""",
          (*scope, json.dumps(rows, ensure_ascii=False))),
         ("""UPDATE repair_records SET visible=0
             WHERE document_id=? AND sheet_id=? AND view_id=? AND visible=1
@@ -112,7 +120,10 @@ def associate_complaint(
     if not candidates or (len(candidates) == 2 and candidates[0][-1] == candidates[1][-1]):
         return None
     *record_key, name, _ = candidates[0]
-    technician = aliases.get(normalize_alias(name or ""))
+    alias = normalize_alias(name or "")
+    if not alias:
+        return None
+    technician = aliases.get(alias)
     if technician is None:
         return None
     db.execute(

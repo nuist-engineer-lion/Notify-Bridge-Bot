@@ -35,7 +35,7 @@ def normalize_alias(name: str) -> str:
 
 def normalize_qq(value: str) -> str | None:
     value = normalize("NFKC", value).strip()
-    return value if re.fullmatch(r"[1-9][0-9]{4,10}", value) else None
+    return value if re.fullmatch(r"[1-9][0-9]{4,11}", value) else None
 
 
 def parse_cron(settings: dict) -> str:
@@ -94,22 +94,26 @@ def parse_repair_settings(value) -> RepairSettings:
     aliases: dict[str, Technician] = {}
     assigned_qqs = set()
     for key, entry in technicians.items():
-        if isinstance(entry, dict):
-            primary, qq, names = key, entry.get("qq"), entry.get("aliases", [])
+        if isinstance(entry, dict) and "qq" in entry:
+            primary, qq, names = key, entry["qq"], entry.get("aliases", [])
         elif isinstance(entry, list) and entry:
             # Older configs used QQ as the key and listed the primary name first.
             primary, qq, names = entry[0], key, entry[1:]
         else:
             raise ValueError("repair_hat.technicians 必须按维修人主名称配置 QQ 和别名")
+        if not isinstance(names, list):
+            raise ValueError("维修人 aliases 必须为名称列表")
+        for name in [primary, *names]:
+            if not isinstance(name, str) or not normalize_alias(name) or not name.strip().isprintable():
+                raise ValueError("维修人名称必须为非空的单行文本")
+        if qq is None:
+            continue
         normalized_qq = normalize_qq(str(qq))
-        if normalized_qq is None or not isinstance(names, list):
-            raise ValueError("维修人需要有效 QQ 号，aliases 必须为名称列表")
+        if normalized_qq is None:
+            raise ValueError("维修人需要有效 QQ 号，待补填时可使用 null")
         if normalized_qq in assigned_qqs:
             raise ValueError("同一个维修人 QQ 只能配置一个主名称，其他名称请放在 aliases")
         assigned_qqs.add(normalized_qq)
-        for name in [primary, *names]:
-            if not isinstance(name, str) or not name.strip().isprintable():
-                raise ValueError("维修人名称必须为非空的单行文本")
         technician = Technician(primary.strip(), normalized_qq)
         for name in [primary, *names]:
             alias = normalize_alias(name)

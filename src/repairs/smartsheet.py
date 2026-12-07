@@ -15,6 +15,10 @@ JSONP = re.compile(r"\s*clientVarsCallback\((.*)\)\s*;?\s*", re.DOTALL)
 SHEET_SCHEMA = 3005
 RECORD_PAGE = 3028
 FIELD_TYPES = {1: "text", 4: "datetime", 17: "select"}
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+MAX_PAGE_BYTES = 4 * 1024 * 1024
+MAX_VIEW_BYTES = 16 * 1024 * 1024
+MAX_RECORDS = 10_000
 
 
 class PullError(Exception):
@@ -24,10 +28,13 @@ class PullError(Exception):
 def get_text(opener: OpenerDirector, url: str, *, referer: str | None = None) -> str:
     headers = {"Referer": referer} if referer else {}
     with opener.open(Request(url, headers=headers), timeout=20) as response:
-        return response.read().decode("utf-8")
+        data = response.read(MAX_RESPONSE_BYTES + 1)
+    if len(data) > MAX_RESPONSE_BYTES:
+        raise PullError("腾讯文档单次响应超过 4 MiB")
+    return data.decode("utf-8")
 
 
-def read_page(opener: OpenerDirector, endpoint: str, source: str) -> tuple[dict, dict, list]:
+def read_page(opener: OpenerDirector, endpoint: str, source: str, remaining: int) -> tuple[dict, dict, list, int]:
     match = JSONP.fullmatch(get_text(opener, endpoint, referer=source))
     if match is None:
         raise PullError("腾讯文档未返回预期的数据响应")
@@ -36,12 +43,25 @@ def read_page(opener: OpenerDirector, endpoint: str, source: str) -> tuple[dict,
         raise PullError("该链接未开放匿名读取权限")
     collab = client["collab_client_vars"]
     page, = collab["initialAttributedText"]["text"]
+    count = page["total_record_count"]
+    if type(count) is not int or not 0 <= count <= MAX_RECORDS:
+        raise PullError(f"腾讯文档记录数无效或超过 {MAX_RECORDS:,} 条")
     encoded = page["smartsheet"]
     if not encoded:
-        return client, page, []
+        return client, page, [], remaining
     packed = base64.b64decode(encoded + "=" * (-len(encoded) % 4), validate=True)
-    operations = [operation for section in json.loads(zlib.decompress(packed)) for operation in section]
-    return client, page, operations
+    limit = min(MAX_PAGE_BYTES, remaining)
+    decoder = zlib.decompressobj()
+    try:
+        expanded = decoder.decompress(packed, limit + 1)
+    except zlib.error as exc:
+        raise PullError("腾讯文档数据解压失败") from exc
+    if len(expanded) > limit:
+        raise PullError("腾讯文档解压数据超过大小限制（单页 4 MiB，整张视图 16 MiB）")
+    if not decoder.eof:
+        raise PullError("腾讯文档返回了不完整的压缩数据")
+    operations = [operation for section in json.loads(expanded) for operation in section]
+    return client, page, operations, remaining - len(expanded)
 
 
 def read_value(cell: dict, field_type: int, options: dict[str, str]) -> str | int | list[str]:
@@ -80,7 +100,7 @@ def pull_view(source: str) -> dict:
     if page_size <= 0:
         raise PullError("分享页返回了无效的分页范围")
 
-    client, page, operations = read_page(opener, endpoint.geturl(), source)
+    client, page, operations, remaining = read_page(opener, endpoint.geturl(), source, MAX_VIEW_BYTES)
     title = client["title"]
     revision = client["collab_client_vars"]["rev"]
     count = page["total_record_count"]
@@ -108,7 +128,7 @@ def pull_view(source: str) -> dict:
         if start:
             params.update(startrow=str(start), endrow=str(end))
             page_url = endpoint._replace(query=urlencode(params)).geturl()
-            client, page, operations = read_page(opener, page_url, source)
+            client, page, operations, remaining = read_page(opener, page_url, source, remaining)
         if client["collab_client_vars"]["rev"] != revision or page["total_record_count"] != count:
             raise PullError("分页期间表格版本或记录数发生变化，请重试")
         if (page["start_row_index"], page["end_row_index"]) != (start, end):
