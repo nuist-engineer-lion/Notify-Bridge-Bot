@@ -197,8 +197,7 @@ ai_suggestion:
 repair_hat:
   enabled: false
   source_url: ""  # 启用时填写可匿名读取的腾讯文档智能表格链接
-  weekday: sunday
-  time: "17:30"  # 北京时间
+  cron: "30 17 * * 0"  # 分 时 日 月 星期，北京时间每周日 17:30
   technicians: {}
   # technicians:
   #   "张三":

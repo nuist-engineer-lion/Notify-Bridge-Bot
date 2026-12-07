@@ -1,9 +1,10 @@
-"""Weekly repair record sync and complaint labels for internal reminders."""
+"""Scheduled repair record sync and complaint labels for internal reminders."""
 
 import asyncio
 import time
 from datetime import datetime, timedelta, timezone
 
+from croniter import croniter
 from nonebot.adapters.onebot.v11 import MessageSegment
 
 from .. import config as cfg
@@ -21,11 +22,9 @@ _busy = False
 
 
 def latest_slot(settings: RepairSettings, now: datetime) -> str:
-    local = now.astimezone(BEIJING)
-    day = local.date() - timedelta(days=(local.weekday() - settings.weekday) % 7)
-    scheduled = datetime.combine(day, settings.sync_time, BEIJING)
-    if scheduled > local:
-        scheduled -= timedelta(weeks=1)
+    minute = now.astimezone(BEIJING).replace(second=0, microsecond=0)
+    # get_prev excludes its starting minute. Include the current minute if due.
+    scheduled = croniter(settings.cron, minute + timedelta(minutes=1)).get_prev(datetime)
     return scheduled.isoformat(timespec="minutes")
 
 
@@ -43,7 +42,7 @@ def queue_manual_sync(group_id: int, message_id: int) -> str:
 async def sync_loop() -> None:
     global _busy, _pending
     completed = None
-    failed_slot = None
+    failed_schedule = None
     retry_at = 0.0
     while True:
         _wake.clear()
@@ -53,7 +52,9 @@ async def sync_loop() -> None:
         if settings.enabled:
             slot = latest_slot(settings, datetime.now(BEIJING))
             schedule = settings.source_url, slot
-            if manual or (schedule != completed and (schedule != failed_slot or time.monotonic() >= retry_at)):
+            retry_key = settings.source_url, settings.cron
+            waiting_to_retry = retry_key == failed_schedule and time.monotonic() < retry_at
+            if manual or (schedule != completed and not waiting_to_retry):
                 _busy = True
                 try:
                     due = None
@@ -66,6 +67,8 @@ async def sync_loop() -> None:
                     if manual or due:
                         snapshot = await asyncio.to_thread(smartsheet.pull_view, settings.source_url)
                         result = await asyncio.to_thread(repair_store.save_view, settings.source_url, snapshot, due)
+                        if failed_schedule == retry_key:
+                            failed_schedule = None
                         if due:
                             completed = schedule
                         log.info("维修记录已同步: revision=%d, total=%d, changed=%d, removed=%d",
@@ -80,7 +83,7 @@ async def sync_loop() -> None:
                                 status = "数据已入库，暂时无法确认 D1 状态"
                             reply += f"{status}。"
                 except Exception as exc:
-                    failed_slot = schedule
+                    failed_schedule = retry_key
                     retry_at = time.monotonic() + RETRY_SECONDS
                     reason = str(exc) if isinstance(exc, smartsheet.PullError) else type(exc).__name__
                     log.warning("维修记录同步失败: %s", reason)

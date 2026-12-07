@@ -2,13 +2,18 @@
 
 import re
 from dataclasses import dataclass
-from datetime import time
+from datetime import datetime
 from typing import NamedTuple
 from unicodedata import normalize
 
+from croniter import CroniterError, croniter
+
 from .smartsheet import PullError, document_id
 
-WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+DEFAULT_CRON = "30 17 * * 0"
+WEEKDAYS = ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+MONTH_NAMES = set("jan feb mar apr may jun jul aug sep oct nov dec".split())
+WEEKDAY_NAMES = {day[:3] for day in WEEKDAYS}
 
 
 class Technician(NamedTuple):
@@ -20,8 +25,7 @@ class Technician(NamedTuple):
 class RepairSettings:
     enabled: bool
     source_url: str
-    weekday: int
-    sync_time: time
+    cron: str
     aliases: dict[str, Technician]
 
 
@@ -32,6 +36,36 @@ def normalize_alias(name: str) -> str:
 def normalize_qq(value: str) -> str | None:
     value = normalize("NFKC", value).strip()
     return value if re.fullmatch(r"[1-9][0-9]{4,10}", value) else None
+
+
+def parse_cron(settings: dict) -> str:
+    if "cron" not in settings:
+        if "weekday" not in settings and "time" not in settings:
+            return DEFAULT_CRON
+        weekday = settings.get("weekday", "sunday")
+        if weekday not in WEEKDAYS:
+            raise ValueError("repair_hat.weekday 必须为 monday 至 sunday 的英文星期名")
+        raw_time = settings.get("time", "17:30")
+        if not isinstance(raw_time, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", raw_time):
+            raise ValueError('repair_hat.time 必须使用带引号的 "HH:MM" 格式')
+        hour, minute = map(int, raw_time.split(":"))
+        return f"{minute} {hour} * * {WEEKDAYS.index(weekday)}"
+
+    raw_cron = settings["cron"]
+    fields = raw_cron.lower().split() if isinstance(raw_cron, str) else []
+    field_names = ((), (), (), MONTH_NAMES, WEEKDAY_NAMES)
+    if len(fields) != 5 or any(
+        not re.fullmatch(r"[a-z0-9*,/\-]+", field) or set(re.findall(r"[a-z]+", field)).difference(names)
+        for field, names in zip(fields, field_names)
+    ):
+        raise ValueError('repair_hat.cron 必须为五字段 cron 表达式，例如 "30 17 * * 0"')
+    expression = " ".join(fields)
+    try:
+        # Also reject valid-looking expressions that never occur, such as February 31.
+        croniter(expression, datetime(2000, 1, 1)).get_next(datetime)
+    except CroniterError as exc:
+        raise ValueError("repair_hat.cron 无效或没有可执行的日期") from exc
+    return expression
 
 
 def parse_repair_settings(value) -> RepairSettings:
@@ -52,12 +86,7 @@ def parse_repair_settings(value) -> RepairSettings:
     except (PullError, ValueError) as exc:
         raise ValueError("repair_hat.source_url 必须为腾讯文档智能表格分享链接") from exc
 
-    weekday = value.get("weekday", "sunday")
-    if weekday not in WEEKDAYS:
-        raise ValueError("repair_hat.weekday 必须为 monday 至 sunday 的英文星期名")
-    raw_time = value.get("time", "17:30")
-    if not isinstance(raw_time, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", raw_time):
-        raise ValueError('repair_hat.time 必须使用带引号的 "HH:MM" 格式')
+    cron = parse_cron(value)
 
     technicians = value.get("technicians", {})
     if not isinstance(technicians, dict):
@@ -86,4 +115,4 @@ def parse_repair_settings(value) -> RepairSettings:
             alias = normalize_alias(name)
             if aliases.setdefault(alias, technician) != technician:
                 raise ValueError("同一个维修人名称不能对应多个 QQ 号")
-    return RepairSettings(enabled, url, WEEKDAYS.index(weekday), time.fromisoformat(raw_time), aliases)
+    return RepairSettings(enabled, url, cron, aliases)

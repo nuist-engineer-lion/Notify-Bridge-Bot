@@ -372,7 +372,9 @@ uv run python scripts/migrate_d1.py --source archives/archive.db \
 
 ## 拉取腾讯文档智能表格
 
-设置 `repair_hat.enabled: true` 后，机器人默认每周日北京时间 17:30 拉取《修机记录表（收集结果）》的当前视图。`repair_hat.weekday`、`repair_hat.time` 和 `repair_hat.technicians` 支持热重载。机器人恢复运行后补拉最近一次错过的计划任务，计划同步失败后每 5 分钟重试。也可以在客服内部群发送 `.repair sync` 立即执行。定时和手动触发共用后台任务，手动执行可补齐最近一次到期的计划任务。
+设置 `repair_hat.enabled: true` 后，机器人按 `repair_hat.cron` 拉取《修机记录表（收集结果）》的当前视图。Cron 使用北京时间，格式为「分 时 日 月 星期」。默认 `"30 17 * * 0"` 表示每周日 17:30。也可设为 `"0 9 * * MON-FRI"` 在工作日 09:00 拉取，或 `"*/30 * * * *"` 每半小时拉取。`repair_hat.cron` 和 `repair_hat.technicians` 支持热重载。旧配置的 `weekday` 和 `time` 在省略 `cron` 时仍有效。
+
+机器人恢复运行后补拉最近一次错过的计划任务，计划同步失败后每 5 分钟重试。客服内部群可发送 `.repair sync` 立即执行。定时和手动触发共用后台任务，手动执行可补齐最近一次到期的计划任务。
 
 每次校验完整视图后，按原始记录 ID 在一个数据库事务中更新。重复拉取同一份数据会跳过未变更的记录。移出视图的记录保留在库里，后续匹配会跳过。`storage.backend: both` 使用现有 SQLite 和 D1 镜像，后台增量同步。手动执行会报告记录数、本次变更数及 D1 同步状态。
 
