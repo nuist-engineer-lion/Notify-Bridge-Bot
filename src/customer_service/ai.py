@@ -19,9 +19,9 @@ from typing import Any
 
 import aiohttp
 
-from . import config as cfg
-from .log_setup import get_logger
-from .messages import message_segments
+from .. import config as cfg
+from ..log_setup import get_logger
+from ..messages import message_segments
 
 log = get_logger(__name__)
 

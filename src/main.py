@@ -17,14 +17,15 @@ from . import config as cfg
 from .log_setup import get_logger
 from .state import load_state, save_state
 from .monitor import monitor_loop, send_startup_headcount_report
-from .private_msg import handle_private_msg, handle_sent_msg, handle_friend_poke
-from .new_user import handle_friend_request
-from .group_msg import handle_group_emoji, handle_group_poke, handle_group_command
-from .notice_pr import flush_pending_acks
+from .customer_service.private_msg import handle_private_msg, handle_sent_msg, handle_friend_poke
+from .customer_service.new_user import handle_friend_request
+from .customer_service.group_msg import handle_group_emoji, handle_group_poke, handle_group_command
+from .notices.publisher import flush_pending_acks
 from .shell_console import shell_console_loop
-from . import repairhat, storage
-from . import history
-from .customer_profiles import cache as customer_profiles
+from .persistence import storage
+from .repairs import sync as repairhat
+from .customer_service import history
+from .customer_service.customer_profiles import cache as customer_profiles
 
 log = get_logger(__name__)
 

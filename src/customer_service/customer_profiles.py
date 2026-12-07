@@ -6,8 +6,8 @@ from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .log_setup import get_logger
-from . import config as cfg
+from ..log_setup import get_logger
+from .. import config as cfg
 
 log = get_logger(__name__)
 

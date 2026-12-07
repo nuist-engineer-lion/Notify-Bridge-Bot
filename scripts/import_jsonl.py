@@ -1,7 +1,7 @@
 """存量 JSONL 会话归档导入工具。
 
 把旧机制（会话结束时回拉拼装）生成的 archives/{uid}_{date}.jsonl 记录
-导入 SQLite 会话库（src/storage.py），使历史会话可继续检索。
+导入 SQLite 会话库（src/persistence/storage.py），使历史会话可继续检索。
 
 用法（在仓库根目录执行）：
     uv run python scripts/import_jsonl.py [--dry-run] [--archive-dir archives] [--db PATH]
@@ -20,7 +20,7 @@ import sys
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
-from src import storage  # noqa: E402  （依赖仓库根目录的 config.yaml）
+from src.persistence import storage  # noqa: E402  （依赖仓库根目录的 config.yaml）
 
 
 def load_sessions_from_jsonl(archive_dir: str) -> tuple[dict[tuple[int, float], dict], int]:

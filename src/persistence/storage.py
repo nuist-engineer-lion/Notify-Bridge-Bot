@@ -16,10 +16,10 @@ import sqlite3
 from collections.abc import Iterable, Set
 from typing import NamedTuple, NotRequired, TypedDict
 
-from . import config as cfg
+from .. import config as cfg
 from .database import D1Database, D1Error, SQLiteDatabase, initialize_schema
 from .mirror import BothDatabase
-from .log_setup import get_logger
+from ..log_setup import get_logger
 
 log = get_logger(__name__)
 

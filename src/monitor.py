@@ -8,12 +8,12 @@ from nonebot.adapters.onebot.v11 import MessageSegment
 from . import config as cfg
 from .log_setup import get_logger
 from .config import unreplied_customers
-from .new_user import prune_friend_request_cache
+from .customer_service.new_user import prune_friend_request_cache
 from .models import CustomerData
-from .message_sender import send_reminder_with_at, pop_tracked_forward, prune_expired_command_times
+from .customer_service.message_sender import send_reminder_with_at, pop_tracked_forward, prune_expired_command_times
 from .state import save_state
-from . import mute
-from . import storage
+from .customer_service import mute
+from .persistence import storage
 from .watch_chart import build_watch_chart
 
 log = get_logger(__name__)

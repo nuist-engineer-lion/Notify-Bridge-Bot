@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.smartsheet import PullError, pull_view
+from src.repairs.smartsheet import PullError, pull_view
 
 
 def main() -> int:

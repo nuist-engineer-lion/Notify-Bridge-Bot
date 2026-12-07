@@ -4,8 +4,8 @@ import asyncio
 from nonebot.adapters.onebot.v11.event import FriendRequestEvent
 from nonebot.adapters.onebot.v11.exception import ActionFailed
 
-from . import config as cfg
-from .log_setup import get_logger
+from .. import config as cfg
+from ..log_setup import get_logger
 
 log = get_logger(__name__)
 

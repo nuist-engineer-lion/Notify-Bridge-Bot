@@ -3,10 +3,10 @@
 import json
 from typing import NamedTuple
 
-from . import storage
-from .database import SQLiteDatabase
-from .mirror import BothDatabase
-from .repair_config import Technician, normalize_alias, normalize_qq
+from ..persistence import storage
+from ..persistence.database import SQLiteDatabase
+from ..persistence.mirror import BothDatabase
+from .settings import Technician, normalize_alias, normalize_qq
 from .smartsheet import PullError
 
 # Match by stable Tencent Docs field IDs so a title edit does not break the import.

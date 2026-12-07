@@ -8,11 +8,11 @@ from sqlite3 import Error as SQLiteError
 from nonebot.adapters.onebot.v11 import MessageSegment
 from nonebot.adapters.onebot.v11.event import PokeNotifyEvent
 
-from .onebot import GroupMsgEmojiLikeEvent, GroupMessageEvent
+from ..onebot import GroupMsgEmojiLikeEvent, GroupMessageEvent
 
-from . import config as cfg
-from .log_setup import get_logger
-from .utils import format_duration
+from .. import config as cfg
+from ..log_setup import get_logger
+from ..utils import format_duration
 from . import mute
 from .message_sender import (
     close_session,
@@ -26,9 +26,11 @@ from .message_sender import (
     build_say_feedback,
     register_recallable_send,
 )
-from . import history, repairhat, storage
-from .notice_pr import handle_notice_command
-from .watch_chart import build_watch_chart
+from . import history
+from ..persistence import storage
+from ..repairs import sync as repairhat
+from ..notices.publisher import handle_notice_command
+from ..watch_chart import build_watch_chart
 
 log = get_logger(__name__)
 
@@ -1354,7 +1356,7 @@ async def handle_group_command(event: GroupMessageEvent) -> bool:
         return True
 
     elif op == ".reboot":
-        from . import main as app_main
+        from .. import main as app_main
         reboot_parts = cmd_text.split()
         valid_reboot = reboot_parts in ([".reboot"], [".reboot", "silent"])
         if not valid_reboot:

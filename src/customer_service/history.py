@@ -11,10 +11,10 @@ import math
 import os
 import time
 
-from . import storage
-from . import config as cfg
-from .log_setup import get_logger
-from .messages import message_segments
+from ..persistence import storage
+from .. import config as cfg
+from ..log_setup import get_logger
+from ..messages import message_segments
 
 log = get_logger(__name__)
 
@@ -326,7 +326,7 @@ async def recover_sessions() -> None:
 
 async def restore_reply_durations() -> None:
     """从会话库恢复回复耗时统计（解决重启后 deque 统计丢失）。"""
-    from .config import reply_durations, REPLY_DURATION_MAXLEN
+    from ..config import reply_durations, REPLY_DURATION_MAXLEN
     try:
         durations = await storage.load_recent_durations(REPLY_DURATION_MAXLEN)
     except Exception:

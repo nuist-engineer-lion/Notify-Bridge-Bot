@@ -16,8 +16,8 @@ from nonebot.adapters.onebot.v11 import MessageSegment
 
 from .models import CustomerData, ForwardMonitorData, DelayedNotification, RecallableSendData
 from .onebot import OneBotClient, validate_ws_settings
-from .database import normalize_storage_config
-from .repair_config import parse_repair_settings
+from .persistence.database import normalize_storage_config
+from .repairs.settings import parse_repair_settings
 
 from .log_setup import configure_logging, get_logger, project_logger
 

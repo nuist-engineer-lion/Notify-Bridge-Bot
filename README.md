@@ -80,7 +80,7 @@
 - **`all` = 当前待回复队列**（不是全部好友）；`.say all` 必须附带内容。
 - **表情快捷操作：** 多客户合并转发上，`say`/`bye`/`close` 作用域扩展为该消息内**全部客户**；`more` 仅单客户，多客户时提示手动处理。
 - **注意：** 表情 `more` 只支持单客户；多客户合并转发请用群命令 `.more <QQ>`。
-- **命令识别按前缀匹配，不是完整 token 精确匹配。** 实现上运维类命令用 `startswith` 判断（见 `src/group_msg.py` 的 `OPS_COMMAND_PREFIXES`），因此 `.statusfoo` 会进 `.status` 分支并发送状态面板，`.unmute-now` 会执行解除静音；`.mute` 后跟非法参数（如 `.muted`）会按参数解析失败提示，而不是忽略整条消息。请严格使用上表中的命令写法，只附带明确支持的参数（如 `.mute 30`、`.reload cfg`），不要在命令后拼接后缀或自定义后缀。若后续改为分词精确匹配，以代码为准。
+- **命令识别按前缀匹配，不是完整 token 精确匹配。** 实现上运维类命令用 `startswith` 判断（见 `src/customer_service/group_msg.py` 的 `OPS_COMMAND_PREFIXES`），因此 `.statusfoo` 会进 `.status` 分支并发送状态面板，`.unmute-now` 会执行解除静音；`.mute` 后跟非法参数（如 `.muted`）会按参数解析失败提示，而不是忽略整条消息。请严格使用上表中的命令写法，只附带明确支持的参数（如 `.mute 30`、`.reload cfg`），不要在命令后拼接后缀或自定义后缀。若后续改为分词精确匹配，以代码为准。
 - `.say` 转发时会去掉群消息中的 `Reply` 段，其余消息段会原样发送给客户，因此文本、图片等消息段都可用。
 - `.say` 等待输入内容默认限时 120 秒，可通过 `say_input_timeout_seconds`（大于 0，支持热重载，新等待生效）调整。超时取消本次等待，移除“请发送”提示消息上的取消表情，换成 `emoji_mapping.say_timeout` 表情（默认“困”，ID 为 25，支持热重载），不发送新消息；客户仍保留在待回复队列，之后的普通群消息不会被自动转发。
 - `.say` 进入等待状态后，机器人会给提示消息贴上 `cancel` 表情；贴该表情即可取消本次发送。
@@ -610,51 +610,22 @@ uv run python scripts/import_jsonl.py             # 导入
 
 ```text
 .
-├── main.py
-├── config.yaml
-├── pyproject.toml
-├── uv.lock
-├── README.md
-├── scripts/
-│   └── import_jsonl.py
-├── archives/
+├── main.py              # 启动入口
+├── config.example.yaml  # 配置示例
+├── scripts/             # 数据导入、配置加密和腾讯文档导出工具
+├── archives/            # 本地运行数据，由程序生成
 └── src/
-    ├── __init__.py
-    ├── config.py
-    ├── group_msg.py
-    ├── history.py
-    ├── main.py
-    ├── message_sender.py
-    ├── models.py
-    ├── monitor.py
-    ├── mute.py
-    ├── new_user.py
-    ├── private_msg.py
-    ├── shell_console.py
-    ├── state.py
-    ├── storage.py
-    └── utils.py
+    ├── customer_service/  # 群命令、私聊、会话历史、提醒、静音和 AI 建议
+    ├── notices/           # 通知内容、图片处理及 GitHub PR
+    ├── persistence/       # SQLite、Cloudflare D1 和镜像同步
+    ├── repairs/           # 腾讯文档拉取、定时同步及客诉关联
+    ├── main.py            # 事件分发与服务生命周期
+    ├── config.py          # 配置加载和热重载
+    ├── monitor.py         # 巡检、晨报和待回复提醒
+    ├── onebot.py          # OneBot 连接及协议适配
+    ├── shell_console.py   # 本地终端控制台
+    └── state.py           # 运行状态保存和恢复
 ```
-
-各模块职责：
-
-- `src/main.py`：程序入口逻辑、事件分发、启动通知、重连、优雅关停（信号→取消任务→关连接→落盘状态）
-- `src/config.py`：配置加载、全局状态初始化、OneBot 客户端实例
-- `src/private_msg.py`：处理客户私聊消息、客服私聊回复、私聊戳一戳
-- `src/new_user.py`：好友申请自动通过、欢迎消息发送
-- `src/group_msg.py`：群命令、群表情快捷操作、群戳一戳状态面板
-- `src/message_sender.py`：提醒消息构造、合并转发、会话关闭、状态统计
-- `src/monitor.py`：每 60 秒巡检一次，负责新客户提醒、里程碑催办、夜间汇总、好友晨报、静音到期与过期清理
-- `src/history.py`：对话周期管理、实时事件采集、会话关闭后的历史拉取对账、启动恢复
-- `src/storage.py`：SQLite 会话库表结构与读写（sessions / session_events）
-- `src/state.py`：运行状态保存与恢复
-- `src/mute.py`：临时静音开关与延后通知汇总
-- `src/shell_console.py`：本地终端 Shell 控制台
-- `src/utils.py`：时长格式化、值班成员判断、夜间时段判断
-- `src/models.py`：TypedDict 类型定义
-- `scripts/import_jsonl.py`：存量 JSONL 归档导入工具
-
-
 
 ## 配置加密与远端热更新
 

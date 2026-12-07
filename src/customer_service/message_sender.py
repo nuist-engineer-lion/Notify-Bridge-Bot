@@ -7,21 +7,22 @@ from dataclasses import dataclass
 from nonebot.adapters.onebot.v11 import MessageSegment
 from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
 
-from . import config as cfg
-from . import ai, repairhat
+from .. import config as cfg
+from ..repairs import sync as repairhat
+from . import ai
 from .customer_profiles import cache as customer_profiles
-from .log_setup import get_logger
-from .config import (
+from ..log_setup import get_logger
+from ..config import (
     STARTED_AT,
     monitored_forward_order,
     last_command_time,
     client,
 )
-from .models import CustomerData
-from .repair_config import Technician
-from .messages import message_label, message_segments
-from .utils import format_duration, get_current_available_members
-from .state import save_state
+from ..models import CustomerData
+from ..repairs.settings import Technician
+from ..messages import message_label, message_segments
+from ..utils import format_duration, get_current_available_members
+from ..state import save_state
 from . import history
 from . import mute
 
