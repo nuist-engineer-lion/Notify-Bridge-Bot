@@ -405,10 +405,10 @@ async def build_reminder_nodes(
         if suggestion:
             outer_nodes.append(
                 MessageSegment.node_custom(
-                    nickname=nickname,
+                    nickname=f"AI建议回复（客户 {qq}）",
                     user_id=str(qq),
                     content=message_segments([
-                        MessageSegment.text(f"🤖 AI建议回复（客户 {qq}）：\n{suggestion}"),
+                        MessageSegment.text(suggestion),
                     ]),
                 )
             )
@@ -564,20 +564,61 @@ async def send_reminder_summary(
     if not chosen and not technicians:
         log.debug("当前无可用成员，跳过 @ 提醒")
         return
+
+    members: set[str] | None = None
+    if technicians:
+        try:
+            async with asyncio.timeout(5):
+                entries = await client.call_api("get_group_member_list", group_id=str(group_id), no_cache=True)
+            if not isinstance(entries, list) or not entries:
+                raise ValueError("群成员名单为空或格式错误")
+            member_ids = set()
+            for entry in entries:
+                qq = entry.get("user_id") if isinstance(entry, dict) else None
+                if type(qq) not in (int, str) or int(qq) <= 0:
+                    raise ValueError("群成员名单包含无效 QQ 号")
+                member_ids.add(str(int(qq)))
+            members = member_ids
+        except Exception as e:
+            log.warning("查询客诉提醒群成员失败，改用文字提醒: group_id=%d error=%s", group_id, type(e).__name__)
+
+    contact_hint = "群成员身份未确认，请人工联系" if members is None else "不在本群，请人工联系"
     message: list[MessageSegment] = []
     if technicians and forward_id is not None:
         message.append(MessageSegment.reply(str(forward_id)))
     if chosen and chosen not in technicians:
-        message.extend([MessageSegment.at(chosen), MessageSegment.text(" ")])
+        if not technicians or (members is not None and chosen in members):
+            message.extend([MessageSegment.at(chosen), MessageSegment.text(" ")])
+        else:
+            message.append(MessageSegment.text(f"值班人员：{chosen}（{contact_hint}）\n"))
     message.append(MessageSegment.text(summary))
     if technicians:
         message.append(MessageSegment.text("\n客诉｜关联维修人："))
         for technician in technicians.values():
-            message.extend([MessageSegment.at(technician.qq), MessageSegment.text(f"（{technician.name}） ")])
+            if members is not None and technician.qq in members:
+                message.extend([MessageSegment.at(technician.qq), MessageSegment.text(f"（{technician.name}） ")])
+            else:
+                message.append(MessageSegment.text(f"{technician.name}（QQ {technician.qq}，{contact_hint}） "))
     try:
         await client.call_api("send_group_msg", group_id=str(group_id), message=message)
+    except ActionFailed:
+        if not technicians or not any(segment.type == "at" for segment in message):
+            log.exception("发送提醒摘要失败")
+            return
+        # 名单查询后仍可能退群；仅在协议端明确拒绝时去掉全部 @ 补发一次。
+        # 网络超时的发送状态不明，不在此重试，避免重复提醒。
+        fallback = [
+            MessageSegment.text(f"QQ {segment.data['qq']}") if segment.type == "at" else segment
+            for segment in message
+        ]
+        fallback.append(MessageSegment.text("\n@ 提醒发送失败，已改为文字提醒，请值班人员人工联系。"))
+        log.warning("协议端拒绝客诉 @ 提醒，改用文字补发: group_id=%d", group_id)
+        try:
+            await client.call_api("send_group_msg", group_id=str(group_id), message=fallback)
+        except Exception:
+            log.exception("客诉文字提醒补发失败: group_id=%d", group_id)
     except Exception:
-        log.exception("发送 @ 提醒失败")
+        log.exception("发送提醒摘要失败")
 
 
 async def register_reminder(
