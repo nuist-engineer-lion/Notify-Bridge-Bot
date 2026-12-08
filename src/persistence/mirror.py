@@ -17,9 +17,15 @@ TABLES = {
     "friend_daily_stats": ("day", "added", "removed", "total", "friend_ids", "pending"),
     "group_daily_stats": ("group_id", "day", "total", "change", "added", "removed", "member_ids"),
     "morning_report_deliveries": ("day", "group_id"),
+    "repair_records": ("document_id", "sheet_id", "view_id", "record_id", "customer_qq",
+                       "submitted_at_ms", "technician_name", "values_json", "visible"),
+    "repair_sources": ("source_url", "document_id", "sheet_id", "view_id", "revision", "fields_json", "scheduled_for"),
+    "repair_complaints": ("message_id", "customer_qq", "complaint_at_ms", "document_id", "sheet_id",
+                          "view_id", "record_id", "technician_name", "technician_qq"),
 }
 KEYS = {"sessions": 1, "session_events": 1, "friend_daily_stats": 1,
-        "group_daily_stats": 2, "morning_report_deliveries": 2}
+        "group_daily_stats": 2, "morning_report_deliveries": 2,
+        "repair_records": 4, "repair_sources": 1, "repair_complaints": 1}
 
 
 class BothDatabase(SQLiteDatabase):
@@ -47,6 +53,7 @@ class BothDatabase(SQLiteDatabase):
                 if not state:
                     conn.execute("INSERT INTO _d1_mirror_state(id,owner,target) VALUES(1,?,?)",
                                  (str(uuid.uuid4()), self.target))
+                triggers = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
                 for table, columns in TABLES.items():
                     for event, alias, op in (("INSERT", "NEW", "upsert"), ("UPDATE", "NEW", "upsert"),
                                              ("DELETE", "OLD", "delete")):
@@ -63,7 +70,7 @@ class BothDatabase(SQLiteDatabase):
                                      f'AFTER {event} ON "{table}" BEGIN {remove_old} '
                                      "INSERT INTO _d1_outbox(table_name,op,row_json) "
                                      f"VALUES('{table}','{op}',json_array({values})); END")
-                    if not state:
+                    if not state or f"_d1_{table}_insert" not in triggers:
                         values = ",".join(f'"{col}"' for col in columns)
                         order = ",".join(f'"{col}"' for col in columns[:KEYS[table]])
                         conn.execute("INSERT INTO _d1_outbox(table_name,op,row_json) "

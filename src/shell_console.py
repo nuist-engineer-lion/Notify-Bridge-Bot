@@ -21,8 +21,8 @@ from nonebot.adapters.onebot.v11 import MessageSegment
 
 from . import config as cfg
 from .log_setup import console_handler, get_logger
-from . import mute
-from .group_msg import (
+from .customer_service import mute
+from .customer_service.group_msg import (
     handle_bye_command,
     handle_close_command,
     parse_qq_arg,

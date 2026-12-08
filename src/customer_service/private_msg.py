@@ -2,13 +2,14 @@ import time
 
 from nonebot.adapters.onebot.v11.event import PokeNotifyEvent
 
-from .onebot import PrivateMessageEvent
-from . import config as cfg
-from .log_setup import get_logger
-from .state import save_state
+from ..onebot import PrivateMessageEvent
+from .. import config as cfg
+from ..log_setup import get_logger
+from ..state import save_state
 from .message_sender import close_session
 from .customer_profiles import cache as customer_profiles
-from . import history, storage
+from . import history
+from ..persistence import storage
 
 log = get_logger(__name__)
 

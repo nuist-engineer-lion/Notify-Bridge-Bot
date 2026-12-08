@@ -8,11 +8,11 @@ from sqlite3 import Error as SQLiteError
 from nonebot.adapters.onebot.v11 import MessageSegment
 from nonebot.adapters.onebot.v11.event import PokeNotifyEvent
 
-from .onebot import GroupMsgEmojiLikeEvent, GroupMessageEvent
+from ..onebot import GroupMsgEmojiLikeEvent, GroupMessageEvent
 
-from . import config as cfg
-from .log_setup import get_logger
-from .utils import format_duration
+from .. import config as cfg
+from ..log_setup import get_logger
+from ..utils import format_duration
 from . import mute
 from .message_sender import (
     close_session,
@@ -26,9 +26,11 @@ from .message_sender import (
     build_say_feedback,
     register_recallable_send,
 )
-from . import history, storage
-from .notice_pr import handle_notice_command
-from .watch_chart import build_watch_chart
+from . import history
+from ..persistence import storage
+from ..repairs import sync as repairhat
+from ..notices.publisher import handle_notice_command
+from ..watch_chart import build_watch_chart
 
 log = get_logger(__name__)
 
@@ -1067,6 +1069,13 @@ async def handle_group_command(event: GroupMessageEvent) -> bool:
     log.debug("处理群消息: group_id=%d message_id=%d reply_id=%s", gid, msg_id, reply_id)
 
     command, *watch_args = cmd_text.split() or [""]
+    if command == ".repair":
+        reply = repairhat.queue_manual_sync(gid, msg_id) if watch_args == ["sync"] else "用法：.repair sync"
+        await cfg.client.call_api(
+            "send_group_msg", group_id=str(gid),
+            message=[MessageSegment.reply(str(msg_id)), MessageSegment.text(reply)],
+        )
+        return True
     if command == ".watch":
         subcommand, *args = watch_args or [""]
         command = f".watch {subcommand}" if subcommand in ("friends", "groups", "chart") else ".watch"
@@ -1182,6 +1191,7 @@ async def handle_group_command(event: GroupMessageEvent) -> bool:
             "• .watch friends [条数] – 查看好友变化表，默认最近 7 条，最多 30 条\n"
             "• .watch groups [群号或级联名称] [条数] – 查看监控列表或人数变化表\n"
             "• .watch chart [天数] – 发送好友和群人数综合图片报表，默认 7 天\n"
+            "• .repair sync – 立即同步腾讯文档维修记录\n"
             "\n"
             "使用方法：优先回复机器人消息；或 .命令 <客户QQ|all>；无参且待回复仅 1 人时自动匹配该客户。\n"
             "说明：all = 当前待回复队列；.say all 必须带内容；群内不允许 .more all。\n"
@@ -1346,7 +1356,7 @@ async def handle_group_command(event: GroupMessageEvent) -> bool:
         return True
 
     elif op == ".reboot":
-        from . import main as app_main
+        from .. import main as app_main
         reboot_parts = cmd_text.split()
         valid_reboot = reboot_parts in ([".reboot"], [".reboot", "silent"])
         if not valid_reboot:

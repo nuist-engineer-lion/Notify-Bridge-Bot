@@ -15,14 +15,14 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.database import D1Database, normalize_storage_config, initialize_schema
-from src.mirror import TABLES, KEYS
+from src.persistence.database import D1Database, normalize_storage_config, initialize_schema
+from src.persistence.mirror import TABLES, KEYS
 
 
 def storage_schema() -> str:
-    # 不导入 src.storage，避免触发 config.yaml 加载、OneBot 初始化。
+    # 不导入 src.persistence.storage，避免触发 config.yaml 加载、OneBot 初始化。
     import ast
-    tree = ast.parse((ROOT / "src/storage.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "src/persistence/storage.py").read_text(encoding="utf-8"))
     return next(ast.literal_eval(node.value) for node in tree.body
                 if isinstance(node, ast.Assign) and any(
                     isinstance(target, ast.Name) and target.id == "_SCHEMA" for target in node.targets))
@@ -45,7 +45,7 @@ def source_rows(source: Path) -> dict[str, list[tuple]]:
             data = {}
             for table, columns in TABLES.items():
                 if table not in found:
-                    if table == "morning_report_deliveries":
+                    if table in {"morning_report_deliveries", "repair_records", "repair_sources", "repair_complaints"}:
                         data[table] = []
                         continue
                     raise ValueError(f"源数据库缺少表 {table}")

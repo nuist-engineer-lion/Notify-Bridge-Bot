@@ -18,11 +18,11 @@ from typing import Any
 import aiohttp
 import jwt
 
-from .onebot import GroupMessageEvent
+from ..onebot import GroupMessageEvent
 
-from . import config as cfg
-from .log_setup import get_logger
-from .notice_images import prepare_notice_content
+from .. import config as cfg
+from ..log_setup import get_logger
+from .images import prepare_notice_content
 
 log = get_logger(__name__)
 

@@ -193,6 +193,17 @@ ai_suggestion:
   # 上下文与本次转发的消息一致；旧 max_context_messages 配置不再生效
   max_suggestion_chars: 300 # 建议文本截断长度
 
+# 维修记录同步与客诉标记。定时和别名支持配置热重载。
+repair_hat:
+  enabled: false
+  source_url: ""  # 启用时填写可匿名读取的腾讯文档智能表格链接
+  cron: "30 17 * * 0"  # 分 时 日 月 星期，北京时间每周日 17:30
+  technicians: {}
+  # technicians:
+  #   "张三":
+  #     qq: "123456789"
+  #     aliases: ["小张", "阿三"]
+
 # ================= 通知 PR：通知群消息自动转主页通知 =================
 # 任意成员在 internal_group_id 客服群发送 .notice n，从下方 groups 通知群读取
 # 截至指令时间最近共 n 条消息，合并为 notices/entries/*.md 并创建一个 PR，等待人工审核合并。

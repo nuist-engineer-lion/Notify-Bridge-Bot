@@ -12,8 +12,8 @@ from urllib.parse import urlsplit
 import aiohttp
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from . import config as cfg
-from .messages import message_segments
+from .. import config as cfg
+from ..messages import message_segments
 
 _MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
 _MAX_TOTAL_BYTES = 50 * 1024 * 1024

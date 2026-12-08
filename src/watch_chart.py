@@ -11,7 +11,8 @@ from pathlib import Path
 from nonebot.adapters.onebot.v11 import MessageSegment
 from PIL import Image, ImageDraw, ImageFont
 
-from . import config as cfg, storage
+from . import config as cfg
+from .persistence import storage
 
 _AVERAGES = ((3, "#aa7b13"), (5, "#8952cf"), (10, "#287dbc"))
 

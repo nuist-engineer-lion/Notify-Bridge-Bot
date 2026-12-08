@@ -13,11 +13,11 @@ import time
 
 from nonebot.adapters.onebot.v11.exception import ActionFailed
 
-from . import config as cfg
-from .log_setup import get_logger
-from .models import CustomerData, DelayedNotification
-from .state import save_state
-from .utils import format_duration, is_night_time
+from .. import config as cfg
+from ..log_setup import get_logger
+from ..models import CustomerData, DelayedNotification
+from ..state import save_state
+from ..utils import format_duration, is_night_time
 
 log = get_logger(__name__)
 
@@ -171,7 +171,7 @@ async def flush_delayed_notifications(
 async def _flush_delayed_notifications(
     reason: str, *, max_age_seconds: int | None, night_summary_date: str | None,
 ) -> int:
-    from .message_sender import build_reminder_nodes, mention_available_member, register_reminder, send_reminder_nodes
+    from .message_sender import build_reminder_nodes, register_reminder, send_reminder_nodes, send_reminder_summary
 
     if is_muted():
         return 0
@@ -242,11 +242,11 @@ async def _flush_delayed_notifications(
     save_state()
     group_id = cfg.INTERNAL_GROUP_ID
     try:
-        nodes = await build_reminder_nodes(group_id, customers_list, max_age_seconds)
+        reminder = await build_reminder_nodes(group_id, customers_list, max_age_seconds)
     except Exception:
         log.exception("延后通知构造失败 (reason=%s)", reason)
         return 0
-    if not nodes or not cfg.client.is_running or is_muted():
+    if not reminder.nodes or not cfg.client.is_running or is_muted():
         return 0
     if any(cfg.unreplied_customers.get(qq) is not data for qq, data in customers_list):
         return 0
@@ -260,7 +260,7 @@ async def _flush_delayed_notifications(
             notif.pop("forward_unconfirmed", None)
         return 0
     try:
-        message_id = await send_reminder_nodes(group_id, nodes)
+        message_id = await send_reminder_nodes(group_id, reminder.nodes)
     except ActionFailed as e:
         for notif in newly_marked:
             notif.pop("forward_unconfirmed", None)
@@ -276,7 +276,7 @@ async def _flush_delayed_notifications(
     notice_type = "night_summary" if reason == "night_summary" else "mute_flush"
     # register_reminder 在首次 await 前登记消息 ID 并连同队列一起保存。
     await register_reminder(group_id, message_id, customers_list, summary_text, notice_type)
-    await mention_available_member(group_id, summary_text)
+    await send_reminder_summary(group_id, summary_text, technicians=reminder.technicians, forward_id=message_id)
     log.info(
         "延后通知已汇总发送 (reason=%s, msg_id=%s)：%s",
         reason,
