@@ -160,8 +160,10 @@ recall_window_seconds: 119
 # 会话库保留期（天），0 = 永久保留；超期会话及其事件由巡检任务定期清理
 archive_retention_days: 0
 
-# 数据库存储后端：sqlite（默认，本地）、d1（云端读写）、both（本地读写 + D1 异步镜像）。
-# 整个 storage 配置修改后需重启；d1 切换前迁移，both 会自动同步历史到专用空 D1，详见 README。
+# 数据库存储后端：sqlite（默认，本地）、d1（云端读写）、both（本地读写 + D1 双向异步同步）。
+# both：已有本地库继续使用；首次空库会先从 D1 恢复并接管同步写入权，需要 D1 在线。
+# 仅支持一个机器人实例运行；数据库外的 state.json/附件等须单独备份。详见 README。
+# 整个 storage 配置修改后需重启；d1 切换前迁移。
 storage:
   backend: sqlite
   # backend: d1 或 both 时填写，也可使用下面三个环境变量。

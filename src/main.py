@@ -230,7 +230,7 @@ async def main():
         await storage.init_db()
     except Exception:
         log.exception("会话库初始化失败")
-        # both 必须成功安装本地事务队列后才能处理业务；此处不依赖云端在线。
+        # both 必须先安装事务队列；首次空库还必须完成云端恢复，失败时禁止空库接客。
         if cfg.STORAGE["backend"] == "both":
             raise
     try:

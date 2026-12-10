@@ -1,4 +1,4 @@
-"""对话周期与人数历史存储层，支持 SQLite、Cloudflare D1 和双存储镜像。
+"""对话周期与人数历史存储层，支持 SQLite、Cloudflare D1 和双向同步。
 
 会话（sessions）与周期事件（session_events）的表结构和读写全部集中在本模块。
 同步数据库调用经 asyncio.to_thread 对外提供 async 接口；多条写入显式组成原子批次。
@@ -165,7 +165,7 @@ def get_storage_location() -> str:
     if DB_PATH is None and cfg.STORAGE["backend"] == "d1":
         return f"d1:{cfg.STORAGE['d1']['database_id']}"
     if DB_PATH is None and cfg.STORAGE["backend"] == "both":
-        return f"both:{get_db_path()} -> d1:{cfg.STORAGE['d1']['database_id']}"
+        return f"both:{get_db_path()} <-> d1:{cfg.STORAGE['d1']['database_id']}"
     return get_db_path()
 
 
@@ -177,7 +177,7 @@ def init_db_sync() -> None:
         os.makedirs(os.path.dirname(db.path) or ".", exist_ok=True)
     initialize_schema(db, _SCHEMA)
     if isinstance(db, BothDatabase):
-        db.initialize_mirror()
+        db.initialize_mirror(_SCHEMA)
     log.info("会话库已就绪: %s", get_storage_location())
 
 
@@ -191,13 +191,13 @@ async def mirror_sync_loop() -> None:
         try:
             count = await asyncio.to_thread(db.sync_once, _SCHEMA)
             if failed:
-                log.info("D1 镜像同步已恢复")
+                log.info("D1 双向同步已恢复")
             failed = False
             await asyncio.sleep(0.1 if count else 5)
         except (OSError, sqlite3.Error) as exc:
             # D1Error 已去除 SQL、参数和 token；仅打印已清理的远端错误。
             detail = str(exc) if isinstance(exc, D1Error) else type(exc).__name__
-            log.warning("D1 镜像同步暂停，60 秒后重试；本地记录继续保存: %s", detail)
+            log.warning("D1 双向同步暂停，60 秒后重试；本地记录继续保存: %s", detail)
             failed = True
             await asyncio.sleep(60)
 

@@ -96,7 +96,7 @@ def delivery_status() -> str:
         result = db.execute(
             "SELECT 1 FROM _d1_outbox WHERE table_name IN ('repair_records','repair_sources') LIMIT 1",
         )
-        return "本地已更新，D1 后台同步中" if result.fetchone() else "本地和 D1 均已同步"
+        return "本地已更新，D1 后台同步中" if result.fetchone() else "本地变更已上传 D1"
     return "本地已更新" if isinstance(db, SQLiteDatabase) else "D1 已更新"
 
 
