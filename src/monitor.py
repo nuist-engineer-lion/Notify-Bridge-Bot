@@ -17,6 +17,7 @@ from .persistence import storage
 from .watch_chart import build_watch_chart
 
 log = get_logger(__name__)
+_MONITOR_INTERVAL_SECONDS = 60
 
 
 async def _sample_group(group_id: int, day: str | None) -> tuple[storage.GroupDailyStats, set[int] | None] | None:
@@ -154,16 +155,38 @@ async def _build_headcount_report(
     return message
 
 
+def _friend_summary_date(now: datetime) -> str:
+    cutoff = datetime.strptime(cfg.NIGHT_SUMMARY_TIME, "%H:%M").time()
+    day = now.date() if now.time() >= cutoff else now.date() - timedelta(days=1)
+    return day.strftime("%Y%m%d")
+
+
 async def send_startup_headcount_report() -> None:
     targets = cfg.MORNING_REPORT_GROUP_IDS
     if not cfg.FRIEND_NOTIFICATION_ENABLED or not targets:
         return
 
+    try:
+        latest = await storage.latest_friend_snapshot()
+    except Exception:
+        log.exception("无法确认待发晨报状态，跳过启动人数报表")
+        return
+
+    # The next monitor tick sends the daily report with its own per-group delivery tracking.
+    summary_date = _friend_summary_date(datetime.now() + timedelta(seconds=_MONITOR_INTERVAL_SECONDS))
+    if latest is None:
+        baseline = cfg.friend_summary_baseline
+        daily_due = baseline is not None and summary_date > cfg.last_friend_summary_date
+    else:
+        stats, baseline, pending = latest
+        daily_due = stats.day < summary_date or (stats.day == summary_date and pending)
+    if daily_due:
+        log.info("晨报即将在巡检中发送，跳过启动人数报表")
+        return
+
     async def preview_friends() -> storage.FriendDailyStats | None:
         try:
             current = await cfg.client.get_friend_ids()
-            latest = await storage.latest_friend_snapshot()
-            baseline = latest[1] if latest is not None else cfg.friend_summary_baseline
             return storage.FriendDailyStats(
                 "", len(current - baseline) if baseline is not None else None,
                 len(baseline - current) if baseline is not None else None, len(current),
@@ -182,9 +205,7 @@ async def send_startup_headcount_report() -> None:
 
 
 async def _update_friend_summary(now: datetime) -> None:
-    summary_time = datetime.strptime(cfg.NIGHT_SUMMARY_TIME, "%H:%M").time()
-    summary_day = now.date() if now.time() >= summary_time else now.date() - timedelta(days=1)
-    summary_date = summary_day.strftime("%Y%m%d")
+    summary_date = _friend_summary_date(now)
     group_stats = await _collect_group_stats(summary_date)
 
     try:
@@ -228,7 +249,7 @@ async def monitor_loop():
     last_archive_cleanup = 0.0
     client_was_down = False
     while True:
-        await asyncio.sleep(60)
+        await asyncio.sleep(_MONITOR_INTERVAL_SECONDS)
 
         # 离线时仍需读取配置，才能用更新后的 WS 地址或令牌恢复连接。
         try:
