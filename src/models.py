@@ -2,6 +2,7 @@ from typing import Any, NotRequired, TypedDict
 
 
 class CustomerData(TypedDict):
+    temp_group_id: NotRequired[int | None]  # 0 表示临时会话未上报来源群
     last_active: float
     msg_ids: list[int]
     is_newly_reported: bool
@@ -39,6 +40,7 @@ MessageRecord = dict[str, Any]
 
 # ================= 状态文件结构定义（用于精确类型恢复） =================
 class StateCustomerData(TypedDict):
+    temp_group_id: NotRequired[int | None]
     last_active: float
     msg_ids: list[int]
     is_newly_reported: bool

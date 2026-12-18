@@ -513,6 +513,8 @@ NapCat 的 `heartInterval: 30000` 表示每 30 秒上报一次心跳。客户端
 
 SnowLuma 配置建议：在 `wsServers` 中启用服务，选择 `role: Universal`，`messageFormat: array`，并打开 `reportSelfMessage: true`。本项目的 `ws_url` 对应服务地址，`ws_token` 对应 `accessToken`。客服直接在 QQ 回复后自动结束会话，依赖协议端上报 `message_sent`，且事件必须能识别私聊对象；纯标准协议未提供这项扩展时，请使用群内 `.say` / `.bye` / `.close` 处理会话。
 
+临时会话的 `message_sent` 若缺少 `target_id`，机器人会优先按引用的客户消息确定回复对象。普通回复会通过 `get_friend_msg_history` 核对待回复临时会话的最近 10 条消息。只有唯一匹配时才结束会话并将客服群提醒上的表情换成“收到”。如果协议端无法提供临时会话历史，建议在 QQ 中引用客户原消息回复。
+
 以下功能需要服务端提供对应的扩展 API，NapCat 和已联调的 SnowLuma 2.2.1 均提供这些接口。仅实现 OneBot v11 标准接口的服务端无法提供全部功能。接口不支持、权限错误、参数错误和网络故障均按原来的失败路径处理，不替换为本地历史、普通文本转发或静默跳过。
 
 | 扩展 API | 用途 |

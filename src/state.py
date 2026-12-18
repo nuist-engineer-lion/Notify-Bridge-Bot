@@ -25,6 +25,7 @@ log = get_logger(__name__)
 
 def _serialize_customer(data: CustomerData) -> StateCustomerData:
     return {
+        "temp_group_id": data.get("temp_group_id"),
         "last_active": data["last_active"],
         "msg_ids": data["msg_ids"],
         "is_newly_reported": data["is_newly_reported"],
@@ -36,6 +37,8 @@ def _serialize_customer(data: CustomerData) -> StateCustomerData:
 
 def _restore_customer(data: StateCustomerData) -> CustomerData:
     return {
+        # 旧快照未区分临时会话和好友，允许通过历史核实。
+        "temp_group_id": data.get("temp_group_id", 0),
         "last_active": data["last_active"],
         "msg_ids": data["msg_ids"],
         "is_newly_reported": data["is_newly_reported"],

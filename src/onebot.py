@@ -62,7 +62,7 @@ class PrivateMessageEvent(BasePrivateMessageEvent):
     # 两端均以 user_id 表示发送者、target_id 表示私聊对象：
     # SnowLuma event-converter/to-message.ts::convertPrivateMessage、
     # modules/message-actions.ts::cacheSelfSentMessage；NapCat index.ts::handleMsg。
-    # SnowLuma 发给自己的 QQ 回推可缺 target_id（已实测），此时不能猜测为某位客户。
+    # SnowLuma v2.2.1 的临时会话回推也可缺 target_id，需在业务层核实对象。
     target_id: int | None = None
 
 
