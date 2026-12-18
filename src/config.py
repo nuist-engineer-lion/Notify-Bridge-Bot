@@ -574,6 +574,7 @@ def _apply_remote_config() -> tuple[bool, str]:
         env["VIRTUAL_ENV"] = os.path.abspath(sys.prefix)
     old_head = get_current_git_head()
     for stage, command, timeout in (
+        ("git reset --hard", ["git", "reset", "--hard", "HEAD"], 60),
         ("git pull", ["git", "pull", "--ff-only"], 120),
         ("apply-encrypted-config", apply_command, 60),
         ("uv sync", [uv, "sync", "--python", sys.executable], 180),

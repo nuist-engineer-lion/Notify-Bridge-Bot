@@ -109,6 +109,7 @@ jobs:
           if [ "$MODE" = "config" ]; then
             echo "=== Config-only hot apply ==="
             remote "cd '$REMOTE_DIR' && \
+              git reset --hard HEAD && \
               git pull --ff-only origin main && \
               bash scripts/install-sops '$SOPS_VERSION' && \
               SOPS_AGE_KEY_FILE=\"\${SOPS_AGE_KEY_FILE:-/etc/notifybot/age.key}\" \
@@ -117,6 +118,7 @@ jobs:
           else
             echo "=== Full deploy with restart ==="
             remote "cd '$REMOTE_DIR' && \
+              git reset --hard HEAD && \
               git pull --ff-only origin main && \
               bash scripts/install-sops '$SOPS_VERSION' && \
               if [ -f config.yaml.enc ]; then \

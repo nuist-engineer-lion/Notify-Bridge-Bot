@@ -711,7 +711,7 @@ uv run python scripts/import_jsonl.py             # 导入
    git commit -m "chore: update encrypted config"
    git push origin main
    ```
-4. push 到 `main` 后，GitHub Actions 会识别配置-only 变更：远端 `git pull` → 解密 → 原子替换明文 `config.yaml` → **不重启**，等待 bot 热重载。
+4. push 到 `main` 后，GitHub Actions 的完整部署和仅配置部署都会先执行 `git reset --hard HEAD`，丢弃部署目录中已跟踪文件的未提交改动，再执行 `git pull`。仅配置部署会解密并原子替换明文 `config.yaml`，**不重启**，等待 bot 热重载。
 
 > 本地开发可把 age 私钥放在被忽略的 `*.agekey`（例如 `.tools/notifybot.agekey`），远端生产私钥固定为 `/etc/notifybot/age.key`。**切勿提交私钥。**
 
@@ -738,7 +738,7 @@ sudo install -m 600 /path/to/age.key /etc/notifybot/age.key
 - 热重载先完整解析候选配置及其派生设置，全部成功后统一生效；任一转换失败时保留原配置，不会出现部分设置已切换的状态。
 - `ws_url`、`ws_token`、`ws_receive_timeout` 支持热重载：控制台 `reload`、群内 `.reload` 或约每 60 秒的文件检测均可触发，离线时仍检测配置。参数变化后自动关闭旧连接并重建适配器，保留业务状态及已入队事件，不重启进程。群内重载先尝试发送结果，再切换连接；最多等待当前请求 30 秒，超时仍会切换，尚未完成的 API 请求可能失败，不自动重发。新配置暂不可用时按官方适配器逻辑持续重试，可再次修改配置恢复；WS 断开期间的消息能否补发取决于协议端。
 - 兼容旧输入 `.reload cfg` / `.update cfg`，行为与 `.reload` 相同。
-- `.reload remote`（兼容 `.update remote`）：依次执行 `git pull --ff-only` → `scripts/apply-encrypted-config`（Windows 使用 `.ps1`）→ `uv sync --python <当前解释器>` → 重载配置。任一步失败即停止后续步骤；拉取限时 120 秒、解密限时 60 秒、依赖同步限时 180 秒，执行期间重复重载和重启请求会提示稍后重试。沿用部署主机的 sops 和 age 私钥配置，不展示解密内容。
+- `.reload remote`（兼容 `.update remote`）会先执行 `git reset --hard HEAD`（限时 60 秒），**丢弃已跟踪文件的未提交改动，包括已暂存的改动**。随后依次执行 `git pull --ff-only` → `scripts/apply-encrypted-config`（Windows 使用 `.ps1`）→ `uv sync --python <当前解释器>` → 重载配置。任一步失败即停止后续步骤。拉取限时 120 秒、解密限时 60 秒、依赖同步限时 180 秒，执行期间重复重载和重启请求会提示稍后重试。沿用部署主机的 sops 和 age 私钥配置，不展示解密内容。
 - 依赖同步在项目根目录执行；虚拟环境运行时明确同步当前实际运行环境，避免装到另一个 `.venv`。uv 优先从 PATH 查找，也兼容用户目录 `.local/bin`；找不到 uv 时报告失败。建议使用 `uv run python main.py` 或项目虚拟环境的 Python 启动服务。
 - 群内远程更新受理后先回复“已开始远程更新”，完成或失败后再回复结果；忙碌时直接提示稍后重试。引用回复失败时尝试普通群消息。
 - 控制台支持相同的 `reload remote`。该命令仅热重载配置，拉取到的代码变更需重启进程后生效；Actions 仍按下文规则自动部署。
